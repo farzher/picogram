@@ -6,6 +6,8 @@ Use your existing Pi setup from a private Telegram chat. Send files, follow Piâ€
 
 Picogram is designed for slow Linux servers with little RAM. It starts Pi only when needed and runs one task at a time to keep memory use low.
 
+https://github.com/user-attachments/assets/6717982c-c09b-4720-956e-6a719b799200
+
 ## Install or update
 
 Run as your usual Pi user, without `sudo`:
