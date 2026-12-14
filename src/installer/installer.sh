@@ -15,6 +15,7 @@ case "${1:-}" in
     if [[ $0 == "$manager" ]]; then
       exec sudo -- /bin/bash "$0" --manage
     fi
+    printf 'Picogram · Installing…\n'
     pi=$(type -P pi) || fail 'Pi is not on your PATH. Use the same shell where you normally run pi.'
     node=$(type -P node) || fail 'Node.js is not on your PATH. Use the same shell where you normally run pi.'
     exec sudo -- /bin/bash "$0" --install "$pi" "$node" ;;
@@ -210,7 +211,7 @@ version=$(cd "$home" && runuser -u "$account" -- env HOME="$home" PATH="$service
 if [[ ! $version =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || (( 10#${BASH_REMATCH[1]} < 1 || (10#${BASH_REMATCH[1]} == 1 && 10#${BASH_REMATCH[2]} < 10) )); then
   fail 'Pi 1.10.0 or later is required. Update Pi and rerun the installer.'
 fi
-printf '\nPicogram · setup for %s (Pi %s)\n' "$account" "$version"
+printf 'Picogram · setup for %s (Pi %s)\n' "$account" "$version"
 if [[ ! -s $config/allowed-users || ! -s $config/telegram-token ]]; then
   telegram_settings
   if [[ -z $installed_user ]]; then root_commands setup; fi
@@ -239,5 +240,5 @@ install -m 0755 "$stage/picogram-$arch" /usr/local/bin/picogram
 install -m 0644 "$stage/unit" "/etc/systemd/system/$service"
 systemctl enable "$service"
 restart
-printf '\nPicogram is running. Send /start to your Telegram bot.\nRun picogram any time to view or change settings.\n'
+printf '\nPicogram is running. Send a message to your Telegram bot.\nRun picogram any time to view or change settings.\n'
 exit 0
