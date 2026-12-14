@@ -1,0 +1,31 @@
+[Unit]
+Description=Picogram · Lightweight pi.dev agent in Telegram
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=@USER@
+Group=@GROUP@
+WorkingDirectory=/var/lib/picogram/work
+Environment=HOME=@HOME@
+Environment=PATH=@PATH@
+Environment=GOMAXPROCS=1 GOGC=35 GOMEMLIMIT=16MiB
+EnvironmentFile=-/etc/picogram/display.env
+LoadCredential=telegram-token:/etc/picogram/telegram-token
+LoadCredential=allowed-users:/etc/picogram/allowed-users
+ExecStart=/usr/local/bin/picogram -allow-file=%d/allowed-users -pi=@PI@ -work=/var/lib/picogram/work -state=/var/lib/picogram/state
+StateDirectory=picogram
+StateDirectoryMode=0700
+UMask=0077
+Delegate=yes
+KillMode=mixed
+TimeoutStopSec=20s
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

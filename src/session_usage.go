@@ -1,0 +1,30 @@
+package main
+
+import (
+	"fmt"
+	"time"
+)
+
+func relativeAge(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", d/time.Minute)
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh ago", d/time.Hour)
+	default:
+		return fmt.Sprintf("%dd ago", d/(24*time.Hour))
+	}
+}
+
+func (u contextUsage) suffix() string {
+	if u.Tokens != nil && *u.Tokens == 0 {
+		return " · 0%"
+	}
+	if u.Tokens == nil || u.ContextWindow <= 0 {
+		return ""
+	}
+	pct := 100 * float64(*u.Tokens) / float64(u.ContextWindow)
+	return fmt.Sprintf(" · %.0f%%", max(1, pct))
+}
