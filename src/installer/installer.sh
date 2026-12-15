@@ -15,7 +15,11 @@ case "${1:-}" in
     if [[ $0 == "$manager" ]]; then
       exec sudo -- /bin/bash "$0" --manage
     fi
-    printf 'Picogram · Installing…\n'
+    if [[ -f $manager ]]; then
+      printf 'Updating to Picogram @VERSION@…\n'
+    else
+      printf 'Installing Picogram @VERSION@…\n'
+    fi
     pi=$(type -P pi) || fail 'Pi is not on your PATH. Use the same shell where you normally run pi.'
     node=$(type -P node) || fail 'Node.js is not on your PATH. Use the same shell where you normally run pi.'
     exec sudo -- /bin/bash "$0" --install "$pi" "$node" ;;
@@ -185,7 +189,7 @@ if [[ $1 == --manage ]]; then
     ids=$(<"$config/allowed-users")
     token_status=missing
     [[ ! -s $config/telegram-token ]] || token_status=configured
-    printf '\nPicogram · %s (%s)\nTelegram IDs: %s\nBot token: %s\nRoot commands: %s\n\n' "$account" "$state" "$ids" "$token_status" "$(root_status)" >&3
+    printf '\nPicogram @VERSION@ · %s (%s)\nTelegram IDs: %s\nBot token: %s\nRoot commands: %s\n\n' "$account" "$state" "$ids" "$token_status" "$(root_status)" >&3
     printf '1) Edit Telegram settings\n2) Change root access\n3) Show recent logs\n4) Display settings\nEnter) Exit\n> ' >&3
     IFS= read -r choice <&3 || exit 0
     case "$choice" in
@@ -246,5 +250,5 @@ install -m 0755 "$stage/picogram-$arch" /usr/local/bin/picogram
 install -m 0644 "$stage/unit" "/etc/systemd/system/$service"
 systemctl enable "$service"
 restart
-printf '\nPicogram is running. Send a message to your Telegram bot.\nRun picogram any time to view or change settings.\n'
+printf '\nPicogram @VERSION@ is running. Send a message to your Telegram bot.\nRun picogram any time to view or change settings.\n'
 exit 0
