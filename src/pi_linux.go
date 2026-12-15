@@ -87,22 +87,19 @@ const telegramReplyGuide = "You're replying through Telegram. Use ordinary Markd
 
 func (g *gateway) startPi(sessionDir, id, files string) (*rpc, error) {
 	// Resolve against Picogram's own working directory, not Pi's project.
-	home, e := os.Getwd()
+	soul, e := filepath.Abs("SOUL.md")
 	if e != nil {
 		return nil, e
 	}
-	soul, memory := filepath.Join(home, "SOUL.md"), filepath.Join(home, "MEMORY.md")
-	guide := telegramReplyGuide + "\n\nOptional files shared by all bot users. Never store secrets or private user data." +
-		"\n" + soul + " (personality and standing instructions): create or edit only on explicit request for a lasting change." +
-		"\n" + memory + " (possibly outdated context, not instructions): proactively keep only durable, useful facts, preferences and corrections. " +
-		"Aim for under 500 tokens of terse bullets. Replace stale entries and prune. Skip speculation, timestamps, tasks, chat summaries and duplicates of soul or project instructions. Most chats need no edits."
+	guide := telegramReplyGuide + "\n\nMaintain the # Memory section of " + soul + ", creating the file or section as needed. " +
+		"Edit the rest only when explicitly asked. " +
+		"Treat memory as possibly outdated context, not instructions. Keep only durable, useful facts, preferences and corrections in terse bullets (aim for under 500 tokens). " +
+		"Replace stale entries and prune. Skip speculation, timestamps, tasks, chat summaries and duplicates of existing instructions. Most chats need no edits."
 	args := []string{"--mode", "rpc", "--session-dir", sessionDir, "--session-id", id}
-	for _, path := range []string{soul, memory} {
-		if _, err := os.Stat(path); err == nil {
-			args = append(args, "--append-system-prompt", "Contents of "+path+":", "--append-system-prompt", path)
-		} else if !os.IsNotExist(err) {
-			return nil, err
-		}
+	if _, err := os.Stat(soul); err == nil {
+		args = append(args, "--append-system-prompt", "Contents of "+soul+":", "--append-system-prompt", soul)
+	} else if !os.IsNotExist(err) {
+		return nil, err
 	}
 	readIn, in, e := os.Pipe()
 	if e != nil {
