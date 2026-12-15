@@ -15,7 +15,7 @@ Environment=GOMAXPROCS=1 GOGC=35 GOMEMLIMIT=16MiB
 EnvironmentFile=-/etc/picogram/display.env
 LoadCredential=telegram-token:/etc/picogram/telegram-token
 LoadCredential=allowed-users:/etc/picogram/allowed-users
-ExecStart=/usr/local/bin/picogram -allow-file=%d/allowed-users -pi=@PI@ -cwd=/var/lib/picogram/cwd -state=/var/lib/picogram/state
+ExecStart=/usr/local/bin/picogram -allow-file=${CREDENTIALS_DIRECTORY}/allowed-users -pi=@PI@ -cwd=/var/lib/picogram/cwd -state=/var/lib/picogram/state
 StateDirectory=picogram
 StateDirectoryMode=0700
 UMask=0077

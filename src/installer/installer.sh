@@ -43,7 +43,7 @@ if [[ $1 == --install ]]; then
   tail -n "+$payload" -- "$0" | tar -xzf - -C "$stage" -- "picogram-$arch" picogram.service
 fi
 
-[[ -r /sys/fs/cgroup/cgroup.controllers && -d /run/systemd/system ]] || fail 'A systemd host with cgroup v2 is required.'
+[[ -r /sys/fs/cgroup/cgroup.controllers && -d /run/systemd/system ]] || fail 'A systemd host with unified cgroup v2 is required.'
 { exec 3<>/dev/tty; } 2>/dev/null || fail 'Run in a terminal (use ssh -t for a remote command).'
 account=${SUDO_USER:-}
 simple_path='^/[A-Za-z0-9_./+-]+$'
@@ -166,9 +166,9 @@ root_commands() {
 }
 
 restart() {
-  systemctl daemon-reload
-  systemctl restart "$service"
-  systemctl is-active --quiet "$service" || fail 'Service did not start. Run sudo journalctl -u picogram -n 30.'
+  systemctl daemon-reload || fail 'Could not reload systemd. Picogram was not restarted.'
+  systemctl restart "$service" && systemctl is-active --quiet "$service" || \
+    fail 'Picogram restart failed. Run sudo journalctl -u picogram -n 30.'
 }
 
 # Report manual service/sudo overrides without removing anything they own.
@@ -203,6 +203,10 @@ if [[ $1 == --manage ]]; then
   done
 fi
 
+systemd_version=$(systemctl show -p Version --value) || fail 'Could not query systemd.'
+[[ $systemd_version =~ ^([0-9]+) ]] && (( BASH_REMATCH[1] >= 247 )) || fail 'systemd 247 or later is required for credentials.'
+[[ -e /sys/fs/cgroup/system.slice/cgroup.kill ]] || fail 'Missing cgroup.kill. Linux 5.14+ with unified cgroup v2 is required.'
+
 pi=$2 node=$3
 group=$(id -gn "$account")
 IFS=: read -r _ _ _ _ _ home _ < <(getent passwd "$account") || fail 'Could not look up your home directory.'
@@ -215,13 +219,18 @@ version=$(cd "$home" && runuser -u "$account" -- env HOME="$home" PATH="$service
 if [[ ! $version =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || (( 10#${BASH_REMATCH[1]} < 1 || (10#${BASH_REMATCH[1]} == 1 && 10#${BASH_REMATCH[2]} < 10) )); then
   fail 'Pi 1.10.0 or later is required. Update Pi and rerun the installer.'
 fi
+sed -e "s#@USER@#$account#g" -e "s#@GROUP@#$group#g" -e "s#@HOME@#$home#g" \
+  -e "s#@PATH@#$service_path#g" -e "s#@PI@#$pi#g" "$stage/picogram.service" > "$stage/unit"
+# verify checks ExecStart even on first install, before the binary exists.
+chmod 0755 "$stage/picogram-$arch"
+sed "s#^ExecStart=/usr/local/bin/picogram #ExecStart=$stage/picogram-$arch #" "$stage/unit" > "$stage/$service"
+systemd-analyze verify "$stage/$service" || fail 'Service validation failed. Picogram has not been replaced.'
+
 printf 'Picogram · setup for %s (Pi %s)\n' "$account" "$version"
 if [[ ! -s $config/allowed-users || ! -s $config/telegram-token ]]; then
   telegram_settings
   if [[ -z $installed_user ]]; then root_commands setup; fi
 fi
-sed -e "s#@USER@#$account#g" -e "s#@GROUP@#$group#g" -e "s#@HOME@#$home#g" \
-  -e "s#@PATH@#$service_path#g" -e "s#@PI@#$pi#g" "$stage/picogram.service" > "$stage/unit"
 head -n "$((payload - 2))" -- "$0" > "$stage/setup"
 
 # Keep the normal worker between jobs until the installer exits.
@@ -244,7 +253,7 @@ install -d -m 0755 -- "${manager%/*}"
 install -m 0755 "$stage/setup" "$manager"
 install -m 0755 "$stage/picogram-$arch" /usr/local/bin/picogram
 install -m 0644 "$stage/unit" "/etc/systemd/system/$service"
-systemctl enable "$service"
+systemctl enable "$service" || fail 'Could not enable Picogram. The service was not restarted.'
 restart
 printf '\nPicogram @VERSION@ is running. Send a message to your Telegram bot.\nRun picogram any time to view or change settings.\n'
 exit 0
