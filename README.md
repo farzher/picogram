@@ -18,6 +18,11 @@ Updating is graceful. Run `picogram` for settings.
 
 Create your bot and get your token from [@BotFather](https://t.me/BotFather). 
 
+## Personality and memory
+
+- `/var/lib/picogram/SOUL.md`
+- `/var/lib/picogram/MEMORY.md` — maintained automatically
+
 ## Requirements
 
 Linux 5.14+, Pi

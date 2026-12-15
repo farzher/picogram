@@ -22,17 +22,17 @@ import (
 var tokenPattern = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9_-]+$`)
 
 type gateway struct {
-	root, work, pi, cage string
-	timeout              time.Duration
-	users                map[int64]bool
-	tg                   *telegram
-	mu                   sync.Mutex
-	cursor               cursor
-	wake                 [2]chan struct{}
-	activeUser           int64
-	activeSeq            string
-	activePrompt         bool // Text can steer throughout a prompt, including while streaming.
-	stop                 context.CancelFunc
+	root, cwd, pi, cage string
+	timeout             time.Duration
+	users               map[int64]bool
+	tg                  *telegram
+	mu                  sync.Mutex
+	cursor              cursor
+	wake                [2]chan struct{}
+	activeUser          int64
+	activeSeq           string
+	activePrompt        bool // Text can steer throughout a prompt, including while streaming.
+	stop                context.CancelFunc
 }
 
 func main() {
@@ -53,7 +53,7 @@ func run() error {
 	var g gateway
 	var tokenFile, allowed, allowedFile string
 	flag.StringVar(&g.root, "state", "./state", "private persistent state directory")
-	flag.StringVar(&g.work, "work", ".", "Pi working directory")
+	flag.StringVar(&g.cwd, "cwd", ".", "Pi working directory")
 	flag.StringVar(&g.pi, "pi", "pi", "Pi executable (no arguments)")
 	flag.StringVar(&allowed, "allow", "", "comma-separated Telegram user IDs")
 	flag.StringVar(&allowedFile, "allow-file", "", "file containing comma-separated Telegram user IDs")
@@ -95,10 +95,10 @@ func run() error {
 	if g.root, err = filepath.Abs(g.root); err != nil {
 		return err
 	}
-	if g.work, err = filepath.Abs(g.work); err != nil {
+	if g.cwd, err = filepath.Abs(g.cwd); err != nil {
 		return err
 	}
-	if info, e := os.Stat(g.work); e != nil || !info.IsDir() {
+	if info, e := os.Stat(g.cwd); e != nil || !info.IsDir() {
 		return errors.New("invalid Pi working directory")
 	}
 	if g.pi, err = exec.LookPath(g.pi); err != nil {
