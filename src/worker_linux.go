@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -39,7 +38,9 @@ type output struct {
 	capped        bool
 	updates       chan<- struct{}
 	activity      activityLog
-	answerStarted atomic.Bool
+	answers       []answerRange
+	complete      bool
+	answerStarted bool
 	answerOffset  int64 // Protected by activity.mu; reply.txt remains append-only.
 	answerFixed   bool  // A durable page or fallback edit may already be in flight.
 }
@@ -47,18 +48,38 @@ type output struct {
 func (o *output) status(event activityEvent) {
 	a := &o.activity
 	a.mu.Lock()
-	// Only resumed work tells us that the preceding text was an update.
-	// Insert it before that work, never moving text already sent as an answer.
-	if !o.answerFixed && a.phase == answering && (event.kind == thinkingPhase || event.kind == preparingTool || event.kind == toolStarted) {
-		text, n, full, err := page(o.f, o.answerOffset)
-		if err == nil && !full && strings.TrimSpace(text) != "" {
-			a.append(activityEvent{kind: progressParagraph, step: activityStep{label: strings.TrimSpace(text)}})
-			o.answerOffset += int64(n)
+	switch event.kind {
+	case answerComplete:
+		o.complete = o.answerStarted
+	case turnStarted:
+		o.advance()
+		a.apply(activityEvent{kind: working})
+	case progressParagraph:
+		// Never move a completed reply or a page/edit already in flight.
+		if o.answerStarted && !o.complete && !o.answerFixed {
+			text, n, full, err := page(o.f, o.answerOffset)
+			if err == nil && !full {
+				a.append(activityEvent{kind: progressParagraph, step: activityStep{label: strings.TrimSpace(text)}})
+				o.answerOffset += int64(n)
+				o.answerStarted = false
+			}
 		}
+	default:
+		a.apply(event)
 	}
-	a.apply(event)
 	a.mu.Unlock()
 	o.wake()
+}
+
+// Keep the usual combined final layout unless Pi actually continues. Freeze
+// the preceding reply before later tool progress can move the live offset.
+// Caller holds activity.mu.
+func (o *output) advance() {
+	if o.complete {
+		o.answers = append(o.answers, answerRange{o.answerOffset, int64(o.size)})
+		o.answerOffset = int64(o.size)
+		o.complete, o.answerStarted, o.answerFixed = false, false, false
+	}
 }
 
 func (o *output) wake() {
@@ -72,6 +93,8 @@ func (o *output) append(s string) error {
 	if o.capped || s == "" {
 		return nil
 	}
+	o.activity.mu.Lock()
+	o.advance()
 	// Pi separates successive assistant messages with a blank line. A new
 	// answer following a progress paragraph no longer needs that separator.
 	if o.answerOffset > 0 && int64(o.size) == o.answerOffset {
@@ -85,15 +108,11 @@ func (o *output) append(s string) error {
 		s = s[:n] + "\n[Telegram output limit reached; see the Pi session for the rest.]\n"
 		o.capped = true
 	}
-	o.activity.mu.Lock()
 	n, e := io.WriteString(o.f, s)
 	o.size += n
-	started := o.answerStarted.Load()
-	if n > 0 && (started || strings.TrimSpace(s[:n]) != "") {
+	if n > 0 && (o.answerStarted || strings.TrimSpace(s[:n]) != "") {
 		o.activity.apply(activityEvent{kind: answering})
-		if !started {
-			o.answerStarted.Store(true)
-		}
+		o.answerStarted = true
 	}
 	o.activity.mu.Unlock()
 	o.wake()
@@ -103,7 +122,7 @@ func (o *output) append(s string) error {
 	return nil
 }
 
-func page(f *os.File, offset int64) (string, int, bool, error) {
+func page(f io.ReaderAt, offset int64) (string, int, bool, error) {
 	var b [pageBytes + 1]byte
 	n, e := f.ReadAt(b[:], offset)
 	if e != nil && e != io.EOF {
@@ -162,14 +181,22 @@ func (g *gateway) worker(ctx context.Context, lane int) error {
 	return ctx.Err()
 }
 
+func (g *gateway) stopActive(user int64, seq string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.stop == nil || g.activeUser != user || g.activeSeq >= seq {
+		return false
+	}
+	g.stop()
+	g.activePrompt = false
+	return true
+}
+
 func (g *gateway) control(j job, seq string) result {
 	cmd, _ := command(j.Message.Text)
 	if cmd == "/stop" {
-		g.mu.Lock()
-		defer g.mu.Unlock()
-		if g.stop != nil && g.activeUser == j.Message.From.ID && g.activeSeq < seq {
-			g.stop()
-			return result{Notice: "Stop requested. Queued messages are unchanged."}
+		if j.Stopped || g.stopActive(j.Message.From.ID, seq) {
+			return result{Notice: "Stop requested. Separate queued tasks are unchanged. External jobs may continue."}
 		}
 		return result{Notice: "No active task to stop."}
 	}
@@ -203,7 +230,7 @@ func (g *gateway) execute(task context.Context, dir string, j job, o *output) (r
 	g.mu.Lock()
 	taskErr := task.Err()
 	g.stop()
-	g.activeUser, g.activeSeq, g.activePrompt, g.stop = 0, "", nil, nil
+	g.activeUser, g.activeSeq, g.activePrompt, g.stop = 0, "", false, nil
 	g.mu.Unlock()
 	var disk diskError
 	if errors.As(e, &disk) {
@@ -228,7 +255,7 @@ func (g *gateway) execute(task context.Context, dir string, j job, o *output) (r
 	}
 	r.ActivityPages = o.activity.pages
 	activity := o.activity.completed()
-	r.AnswerOffset = o.answerOffset
+	r.AnswerOffset, r.Answers = o.answerOffset, o.answers
 	r.ActivityText, r.ActivityHTML = activity.plain, activity.html
 	r.ActivityRich, r.ActivitySummary = activity.rich, activity.summary
 	if e = o.f.Sync(); e != nil {
@@ -358,9 +385,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 		task, cancel = context.WithTimeout(ctx, g.timeout)
 		g.mu.Lock()
 		g.activeUser, g.activeSeq, g.stop = j.Message.From.ID, filepath.Base(dir), cancel
-		if prompt {
-			g.activePrompt = &o
-		}
+		g.activePrompt = prompt
 		g.mu.Unlock()
 
 		// Telegram can stall independently while Pi continues and exits promptly.
@@ -416,22 +441,33 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 			var live activityPreview
 			pages := r.ActivityPages
 			activity := activityPreview{plain: r.ActivityText, html: r.ActivityHTML, rich: r.ActivityRich, summary: r.ActivitySummary}
-			if finished {
-				text, n, full, e = page(f, r.AnswerOffset+p.Offset)
-			} else {
-				// Read both sides of the boundary together so a paragraph can't
-				// appear in the feed and below it in the same draft.
+			answers, offset := r.Answers, r.AnswerOffset
+			if !finished {
+				// Snapshot the feed and answer boundaries together.
 				o.activity.mu.Lock()
-				if o.answerStarted.Load() {
-					text, n, full, e = page(f, o.answerOffset+p.Offset)
-					if full || draftID == 0 {
-						o.answerFixed = true
-					}
+				answers, offset = o.answers, o.answerOffset
+			}
+			prior := p.Answer < len(answers)
+			// After a durable reply, don't commit speculative tool progress as
+			// a second Telegram message just because the first draft is gone.
+			allowEdit := p.Answer == 0 || p.Message != 0
+			endAnswer := false
+			if prior {
+				span := answers[p.Answer]
+				text, n, full, e = page(io.NewSectionReader(f, span.Start, span.End-span.Start), p.Offset)
+				// Treat a message boundary like a page break, even for short replies.
+				endAnswer, full = !full, true
+			} else if finished || o.answerStarted {
+				text, n, full, e = page(f, offset+p.Offset)
+				if !finished && (full || (draftID == 0 && allowEdit)) {
+					o.answerFixed = true
 				}
+			}
+			if !finished {
 				pages = o.activity.pages
 				if full || draftID == 0 {
 					activity = o.activity.feed()
-				} else if !p.HadText && !p.ActivitySent {
+				} else if !p.ActivitySent && p.Message == 0 && p.Offset == 0 {
 					live = o.activity.live(time.Now())
 				}
 				o.activity.mu.Unlock()
@@ -457,7 +493,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 			}
 			waitForLog := false
 			if overflow || finished || (visible && (full || draftID == 0)) {
-				firstLog := !p.ActivitySent && (!p.HadText || p.ActivityPages > 0)
+				firstLog := !p.ActivitySent && (!p.HadText || p.ActivityPages > 0 || p.Answer > 0)
 				updateLog := finished && p.ActivityMessage != 0 && activity != savedActivity
 				if overflow || (activity.plain != "" && (firstLog || updateLog)) {
 					wakeAt = deliveryTime(nextPage)
@@ -525,7 +561,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 						}
 						continue
 					}
-				} else if firstLog && !finished {
+				} else if firstLog && !finished && !prior {
 					// Don't commit an answer before we know whether later steps
 					// need a log above it. Wait for a step or task completion.
 					waitForLog = true
@@ -545,7 +581,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 			switch {
 			case waitForLog || !wakeAt.IsZero():
 				// The log must precede the first durable answer page.
-			case !sealed && draftID != 0 && !p.ActivitySent && !p.HadText && p.Message == 0 && view != (draftView{}):
+			case !sealed && draftID != 0 && !p.ActivitySent && p.Offset == 0 && p.Message == 0 && view != (draftView{}):
 				notBefore := *nextDraft
 				if until := time.Unix(0, g.tg.cooldown.Load()); until.After(notBefore) {
 					notBefore = until
@@ -585,7 +621,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 					// Do not wait out the activity timer if answer text arrives.
 					coalesce = visible && view != preview
 				}
-			case visible && text != last:
+			case visible && text != last && (sealed || allowEdit):
 				notBefore := deliveryTime(nextPage)
 				if !sealed && nextLive.After(notBefore) {
 					notBefore = nextLive
@@ -618,6 +654,10 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 			if !dead && sealed && wakeAt.IsZero() && !waitForLog {
 				if n > 0 {
 					p.Offset += int64(n)
+					if endAnswer {
+						p.Answer++
+						p.Offset = 0
+					}
 					p.Message, p.Rich = 0, false
 					if visible {
 						nextPage = time.Now().Add(editInterval)

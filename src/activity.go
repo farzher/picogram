@@ -29,6 +29,8 @@ const (
 	retrying
 	steerAccepted
 	answering
+	answerComplete
+	turnStarted
 	gettingFiles
 	contextUpdated
 )
@@ -161,8 +163,7 @@ func elapsed(d time.Duration) string {
 	return strings.ReplaceAll(strings.ReplaceAll(duration, "h", "h "), "m", "m ")
 }
 
-// Only completion proves that streamed text was the final answer. Until
-// then, keep the same expanded feed even when Pi switches back to tools.
+// Collapse the activity summary once the task settles.
 func (a *activityLog) completed() activityPreview {
 	a.mu.Lock()
 	defer a.mu.Unlock()

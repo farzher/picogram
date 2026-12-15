@@ -31,7 +31,7 @@ type gateway struct {
 	wake                 [2]chan struct{}
 	activeUser           int64
 	activeSeq            string
-	activePrompt         *output // Nil for session and settings commands.
+	activePrompt         bool // Text can steer throughout a prompt, including while streaming.
 	stop                 context.CancelFunc
 }
 

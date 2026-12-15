@@ -29,9 +29,9 @@ const helpText = `<b>Sessions</b>
 /model · /thinking
 
 <b>While Pi works</b>
-Send text to steer Pi.
+Send text to steer Pi after the current turn’s tools finish.
 /queue (or /q) — run separately
-/stop — cancel the current task`
+/stop — cancel now, including pending Pi steering. External jobs may continue.`
 
 func (g *gateway) userDir(id int64) string {
 	return filepath.Join(g.path("users"), strconv.FormatInt(id, 10))

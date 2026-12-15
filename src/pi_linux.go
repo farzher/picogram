@@ -81,6 +81,7 @@ type rpc struct {
 }
 
 const telegramReplyGuide = "Your replies appear in Telegram. Use ordinary Markdown, not HTML or Telegram tags. " +
+	"Users may send multiple messages while you work. Keep track of outstanding requests, including earlier unanswered questions. Interpret corrections and cancellations in context. " +
 	"Lead with the answer. For longer replies, use short headings, bullets, and bold labels. " +
 	"Use compact Markdown tables for short comparisons and labeled bullets for longer entries. " +
 	"Use inline code for exact commands, paths, and values, and fenced blocks for copyable snippets. " +
@@ -195,6 +196,8 @@ func (g *gateway) watch(ctx context.Context, p *rpc) func() {
 			return
 		case <-ctx.Done():
 		}
+		// Pi resumes queued steering after abort unless cleared first.
+		_ = p.send(map[string]string{"type": "clear_queue", "id": "clear"})
 		_ = p.send(map[string]string{"type": "abort", "id": "abort"})
 		select {
 		case <-done:
@@ -519,7 +522,10 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, not
 			if json.Unmarshal(r.Data, &d) != nil {
 				return result{}, errors.New("invalid Pi prompt response")
 			}
-			if d.Disposition == "handled" {
+			switch d.Disposition {
+			case "started":
+				started = true
+			case "handled":
 				settled = true
 			}
 		case "agent_start":
@@ -533,6 +539,8 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, not
 			phase(working)
 		case "tool_execution_start", "tool_execution_end":
 			status(r.Tool)
+		case "turn_start":
+			phase(turnStarted)
 		case "message_update":
 			i := r.Update.ContentIndex
 			switch r.Update.Type {
@@ -567,10 +575,13 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, not
 				if r.TotalTokens > 0 && usage.ContextWindow > 0 {
 					status(activityEvent{kind: contextUpdated, usage: contextUsage{Tokens: &r.TotalTokens, ContextWindow: usage.ContextWindow}})
 				}
+				tools := r.StopReason == "toolUse"
 				var blocks []struct{ Type, Thinking, Text string }
 				if json.Unmarshal(r.MessageContent, &blocks) == nil {
 					for i, block := range blocks {
 						switch block.Type {
+						case "toolCall":
+							tools = true
 						case "thinking":
 							readThinking(i, block.Thinking, true)
 						case "text":
@@ -581,6 +592,13 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, not
 							}
 						}
 					}
+				}
+				// turn_end and agent_end repeat content and can precede more work.
+				// Only message_end classifies this assistant message.
+				if tools {
+					phase(progressParagraph)
+				} else if r.StopReason == "stop" {
+					phase(answerComplete)
 				}
 				clear(thinking)
 				clear(textWritten)
@@ -595,7 +613,7 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, not
 			settled = true
 			aborted = r.Aborted
 		}
-		if ack && started && !settled && steer != nil && stopSteering == nil {
+		if started && !settled && steer != nil && stopSteering == nil {
 			var task context.Context
 			task, stopSteering = context.WithCancel(ctx)
 			steerResponses = make(chan bool, 1)

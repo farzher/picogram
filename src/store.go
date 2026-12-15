@@ -20,23 +20,28 @@ type job struct {
 	Update  int64
 	Seen    time.Time
 	Message message
+	Stopped bool      `json:",omitempty"`
 	Steer   string    `json:",omitempty"` // Active task this text was addressed to.
 	Album   []message `json:"-"`          // Assembled from durable adjacent jobs before execution.
 }
 type result struct {
 	Notice          string
-	ActivityPages   int    `json:",omitempty"`
-	ActivityText    string `json:",omitempty"`
-	ActivityHTML    string `json:",omitempty"`
-	ActivityRich    string `json:",omitempty"`
-	ActivitySummary string `json:",omitempty"`
-	AnswerOffset    int64  `json:",omitempty"` // Prefix of reply.txt already represented in activity.
+	ActivityPages   int           `json:",omitempty"`
+	ActivityText    string        `json:",omitempty"`
+	ActivityHTML    string        `json:",omitempty"`
+	ActivityRich    string        `json:",omitempty"`
+	ActivitySummary string        `json:",omitempty"`
+	AnswerOffset    int64         `json:",omitempty"` // Start of the latest answer in reply.txt.
+	Answers         []answerRange `json:",omitempty"` // Earlier completed replies, excluding progress.
 	Failed, Files   bool
 	Steered         bool     `json:",omitempty"`
 	Keyboard        keyboard `json:",omitempty"`
 	HTML            bool     `json:",omitempty"` // Gateway-authored notices only.
 }
+type answerRange struct{ Start, End int64 }
+
 type progress struct {
+	Answer                          int `json:",omitempty"`
 	Offset, Message                 int64
 	ActivityPages                   int   `json:",omitempty"`
 	ActivityMessage                 int64 `json:",omitempty"`
@@ -150,6 +155,13 @@ func recoverResult(dir string) (result, bool, error) {
 	if err != nil {
 		return result{}, false, err
 	}
+	// Without the final answer boundaries, reply.txt may contain both
+	// activity and already delivered replies. Never resend that raw stream.
+	if info, e := os.Stat(filepath.Join(dir, "reply.txt")); e == nil {
+		r.AnswerOffset = info.Size()
+	} else if !errors.Is(e, os.ErrNotExist) {
+		return result{}, false, e
+	}
 	r.Failed = true
 	r.Notice = "This task was interrupted by a restart. It was not replayed because tools may already have run. Check the session before resubmitting."
 	if !normal {
@@ -160,12 +172,6 @@ func recoverResult(dir string) (result, bool, error) {
 
 func (g *gateway) authorized(m *message) bool {
 	return m != nil && m.Chat.Type == "private" && m.Chat.ID == m.From.ID && g.users[m.From.ID]
-}
-
-// Caller holds g.mu. Once a reply starts, follow-ups need their own job
-// and draft, even if Pi returns to tools before the reply is finished.
-func (g *gateway) canSteer() bool {
-	return g.activePrompt != nil && !g.activePrompt.answerStarted.Load()
 }
 
 func (g *gateway) receipt(u update) error {
@@ -186,9 +192,12 @@ func (g *gateway) receipt(u update) error {
 			return e
 		}
 		j := job{Update: u.ID, Seen: c.Seen, Message: *m}
-		if cmd == "" && strings.TrimSpace(m.Text) != "" && m.Group == "" && m.inputFile().ID == "" {
+		if cmd == "/stop" {
+			// Don't wait behind a control worker blocked sending a Telegram reply.
+			j.Stopped = g.stopActive(m.From.ID, seqName(c.Seq))
+		} else if cmd == "" && strings.TrimSpace(m.Text) != "" && m.Group == "" && m.inputFile().ID == "" {
 			g.mu.Lock()
-			if g.activeUser == m.From.ID && g.canSteer() {
+			if g.activeUser == m.From.ID && g.activePrompt {
 				j.Steer = g.activeSeq
 			}
 			g.mu.Unlock()
