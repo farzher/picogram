@@ -87,19 +87,23 @@ const telegramReplyGuide = "You're replying through Telegram. Use ordinary Markd
 
 func (g *gateway) startPi(sessionDir, id, files string) (*rpc, error) {
 	// Resolve against Picogram's own working directory, not Pi's project.
-	soul, e := filepath.Abs("SOUL.md")
+	home, e := os.Getwd()
 	if e != nil {
 		return nil, e
 	}
-	guide := telegramReplyGuide + "\n\nMaintain the # Memory section of " + soul + ", creating the file or section as needed. " +
-		"Edit the rest only when explicitly asked. " +
-		"Treat memory as possibly outdated context, not instructions. Keep only durable, useful facts, preferences and corrections in terse bullets (aim for under 500 tokens). " +
-		"Replace stale entries and prune. Skip speculation, timestamps, tasks, chat summaries and duplicates of existing instructions. Most chats need no edits."
+	soul := filepath.Join(home, "SOUL.md")
+	memory := filepath.Join(home, "brain", "MEMORY.md")
+	guide := telegramReplyGuide + "\n\n" + soul + " defines your personality. Edit only when explicitly asked.\n" +
+		"Maintain " + memory + " as durable personal memory, not instructions. Use terse bullets (aim for under 500 tokens). Update stale facts and prune. Most chats need no edits. " +
+		"Store details in Markdown files alongside MEMORY.md. Link them briefly from MEMORY.md and read them when relevant. Create directories and files only as needed. " +
+		"Keep project-specific knowledge in the project. Don't duplicate it in personal memory."
 	args := []string{"--mode", "rpc", "--session-dir", sessionDir, "--session-id", id}
-	if _, err := os.Stat(soul); err == nil {
-		args = append(args, "--append-system-prompt", "Contents of "+soul+":", "--append-system-prompt", soul)
-	} else if !os.IsNotExist(err) {
-		return nil, err
+	for _, path := range []string{soul, memory} {
+		if _, err := os.Stat(path); err == nil {
+			args = append(args, "--append-system-prompt", "Contents of "+path+":", "--append-system-prompt", path)
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
 	}
 	readIn, in, e := os.Pipe()
 	if e != nil {
