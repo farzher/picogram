@@ -104,10 +104,6 @@ func (c *callback) command() *message {
 		}
 		switch kind {
 		case "m", "t":
-			// Older session-bound buttons simply reopen the global picker.
-			if id, _, _ := strings.Cut(payload, ":"); uuidPattern.MatchString(id) {
-				payload = ""
-			}
 			text = "/model " + payload
 			if kind == "t" {
 				text = "/thinking " + payload

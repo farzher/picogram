@@ -101,12 +101,7 @@ func load(path string, v any) error {
 		return e
 	}
 	defer f.Close()
-	// Older preferences may still contain a large per-session settings map.
-	limit := int64(128 << 10)
-	if _, ok := v.(*prefs); ok {
-		limit = 8 << 20
-	}
-	return json.NewDecoder(io.LimitReader(f, limit)).Decode(v)
+	return json.NewDecoder(io.LimitReader(f, 128<<10)).Decode(v)
 }
 
 func optional(path string, v any) error {

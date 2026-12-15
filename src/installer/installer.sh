@@ -236,11 +236,7 @@ if [[ -d $queue ]]; then
 fi
 
 cwd=/var/lib/picogram/cwd
-if [[ ! -e $cwd && ! -L $cwd && -d /var/lib/picogram/work ]]; then
-  mv -Tn /var/lib/picogram/work "$cwd"
-  # Existing Pi sessions can still reference the old absolute path.
-  ln -sT cwd /var/lib/picogram/work
-elif [[ ! -d $cwd ]]; then
+if [[ ! -d $cwd ]]; then
   install -d -o "$account" -g "$group" -m 0700 "$cwd"
 fi
 
