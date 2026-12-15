@@ -2,28 +2,22 @@
 
 Lightweight [pi.dev](https://pi.dev) agent in Telegram.
 
-Use Pi from a Telegram chat. Send and receive files, follow thinking and progress in a live activity stream, and even message it while working without interruptions.
+Use Pi from a Telegram chat. Send and receive files, follow thinking and progress in a live activity stream, and even keep chatting mid-task.
 
-Designed for slow Linux servers with little RAM, Picogram runs on demand, one task at a time. RAM usage: **~10 MB idle**, **~128 MB active**.
+Optimized for slow servers with little RAM. **~10 MB idle**, **~128 MB active**.
 
 https://github.com/user-attachments/assets/d3dce8b6-04e9-4332-8eb5-0d7c787f2126
 
 ## Install or update
 
-Run as your usual Pi user, without `sudo`:
-
 ```sh
 wget -O ~/picogram.sh https://github.com/farzher/picogram/releases/latest/download/picogram.sh && bash ~/picogram.sh
 ```
 
-On first install, enter your numeric Telegram user ID and a dedicated bot token from [@BotFather](https://t.me/BotFather). Send `/help` to your bot.
+Run `picogram` for settings.
 
-Run `picogram` on the server to change settings.
+Create your bot and get your token from [@BotFather](https://t.me/BotFather). 
 
-**Access:** Authorized Telegram users can run commands as your Linux user. Root access is off by default.
+## Requirements
 
-## Dependencies
-
-- Linux 5.14+ (x86-64 or ARM64) with systemd
-- Pi 1.10+ with Node.js
-- Bash, `wget`, `sudo`, `tar`, `gzip`, and `flock` (for updates)
+Linux 5.14+, Pi, Node.js.
