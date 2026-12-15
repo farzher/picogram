@@ -20,4 +20,4 @@ Create your bot and get your token from [@BotFather](https://t.me/BotFather).
 
 ## Requirements
 
-Linux 5.14+, Pi, Node.js.
+Linux 5.14+, Pi
