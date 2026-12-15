@@ -6,7 +6,7 @@ Use your existing Pi setup from a private Telegram chat. Send files, follow Piâ€
 
 Designed for slow Linux servers with little RAM, Picogram starts Pi only when needed and runs one task at a time. RAM usage: **~10 MB idle**, **~128 MB active**.
 
-https://github.com/user-attachments/assets/6717982c-c09b-4720-956e-6a719b799200
+https://github.com/user-attachments/assets/d3dce8b6-04e9-4332-8eb5-0d7c787f2126
 
 ## Install or update
 
