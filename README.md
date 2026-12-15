@@ -2,9 +2,9 @@
 
 Lightweight [pi.dev](https://pi.dev) agent in Telegram.
 
-Use your existing Pi setup from a private Telegram chat. Send files, follow Pi’s progress in a clear, live activity stream, and resume sessions in your terminal.
+Use Pi from a Telegram chat. Send and receive files, follow thinking and progress in a live activity stream, and even message it while working without interruptions.
 
-Designed for slow Linux servers with little RAM, Picogram starts Pi only when needed and runs one task at a time. RAM usage: **~10 MB idle**, **~128 MB active**.
+Designed for slow Linux servers with little RAM, Picogram runs on demand, one task at a time. RAM usage: **~10 MB idle**, **~128 MB active**.
 
 https://github.com/user-attachments/assets/d3dce8b6-04e9-4332-8eb5-0d7c787f2126
 
