@@ -216,9 +216,6 @@ if [[ ! -s $config/allowed-users || ! -s $config/telegram-token ]]; then
   telegram_settings
   if [[ -z $installed_user ]]; then root_commands setup; fi
 fi
-if [[ ! -d /var/lib/picogram/work ]]; then
-  install -d -o "$account" -g "$group" -m 0700 /var/lib/picogram/work
-fi
 sed -e "s#@USER@#$account#g" -e "s#@GROUP@#$group#g" -e "s#@HOME@#$home#g" \
   -e "s#@PATH@#$service_path#g" -e "s#@PI@#$pi#g" "$stage/picogram.service" > "$stage/unit"
 head -n "$((payload - 2))" -- "$0" > "$stage/setup"
@@ -232,6 +229,15 @@ if [[ -d $queue ]]; then
     printf 'Waiting for the current job and reply to finish. Ctrl+C cancels the update.\n'
     flock 9
   fi
+fi
+
+cwd=/var/lib/picogram/cwd
+if [[ ! -e $cwd && ! -L $cwd && -d /var/lib/picogram/work ]]; then
+  mv -Tn /var/lib/picogram/work "$cwd"
+  # Existing Pi sessions can still reference the old absolute path.
+  ln -sT cwd /var/lib/picogram/work
+elif [[ ! -d $cwd ]]; then
+  install -d -o "$account" -g "$group" -m 0700 "$cwd"
 fi
 
 install -d -m 0755 -- "${manager%/*}"
