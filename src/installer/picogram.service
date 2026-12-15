@@ -24,7 +24,6 @@ KillMode=mixed
 TimeoutStopSec=20s
 Restart=on-failure
 RestartSec=5s
-NoNewPrivileges=yes
 LimitCORE=0
 
 [Install]

@@ -55,11 +55,6 @@ service=picogram.service
 installed_user=$(systemctl show -p User --value "$service" 2>/dev/null || true)
 [[ -z $installed_user || $installed_user == "$account" ]] || fail "Run as $installed_user, the current Picogram user."
 config=/etc/picogram
-unit_dir=/etc/systemd/system/picogram.service.d
-root_unit=$unit_dir/50-picogram-admin.conf
-root_rule=/etc/sudoers.d/99-picogram-admin
-root_entry="$account ALL=(root) NOPASSWD: ALL"
-[[ ! -f $root_rule || $(<"$root_rule") == "$root_entry" ]] || fail 'The existing Picogram sudo rule does not match this account.'
 
 write_config() {
   local tmp
@@ -129,58 +124,10 @@ display_settings() {
   done
 }
 
-root_commands() {
-  local answer tmp hint='y/n, Enter to keep current'
-  if [[ $1 == setup ]]; then hint='y/N'; fi
-  printf 'Allow Pi to run commands as root? [%s] ' "$hint" >&3
-  IFS= read -r answer <&3
-  if [[ -z $answer && $1 == setup ]]; then answer=n; fi
-  case "$answer" in
-    y|Y|yes|YES)
-      printf 'This gives every process run by %s passwordless sudo, including Pi.\n' "$account" >&3
-      printf 'Type YES to confirm: ' >&3
-      IFS= read -r answer <&3
-      [[ $answer == YES ]] || { printf 'Root access unchanged.\n' >&3; return; }
-      tmp=$(mktemp)
-      printf '%s\n' "$root_entry" > "$tmp"
-      if ! visudo -cf "$tmp" >/dev/null; then
-        rm -f -- "$tmp"
-        fail 'Could not validate the sudo rule.'
-      fi
-      install -d -m 0755 "$unit_dir"
-      printf '[Service]\nNoNewPrivileges=no\n' | install -m 0644 /dev/stdin "$root_unit"
-      install -m 0440 "$tmp" "$root_rule"
-      rm -f -- "$tmp"
-      ;;
-    n|N|no|NO)
-      rm -f -- "$root_rule" "$root_unit"
-      ;;
-    *) printf 'Root access unchanged.\n' >&3; return ;;
-  esac
-  if [[ $1 == manage ]]; then
-    restart
-    if [[ $(root_status) == *'outside Picogram'* ]]; then
-      printf 'Custom sudo or systemd settings still permit root commands. Those files were not changed.\n' >&3
-    fi
-  fi
-}
-
 restart() {
   systemctl daemon-reload || fail 'Could not reload systemd. Picogram was not restarted.'
   systemctl restart "$service" && systemctl is-active --quiet "$service" || \
     fail 'Picogram restart failed. Run sudo journalctl -u picogram -n 30.'
-}
-
-# Report manual service/sudo overrides without removing anything they own.
-root_status() {
-  if [[ $(systemctl show -p NoNewPrivileges --value "$service" 2>/dev/null || true) == no ]] &&
-     runuser -u "$account" -- sudo -kn -u root -- /usr/bin/id -u </dev/null >/dev/null 2>&1; then
-    if [[ -f $root_rule && -f $root_unit ]]; then printf 'On'; else printf 'On (configured outside Picogram)'; fi
-  elif [[ -f $root_rule ]]; then
-    printf 'Configured but blocked (check sudo and systemd settings)'
-  else
-    printf 'Off'
-  fi
 }
 
 if [[ $1 == --manage ]]; then
@@ -189,16 +136,15 @@ if [[ $1 == --manage ]]; then
     ids=$(<"$config/allowed-users")
     token_status=missing
     [[ ! -s $config/telegram-token ]] || token_status=configured
-    printf '\nPicogram @VERSION@ · %s (%s)\nTelegram IDs: %s\nBot token: %s\nRoot commands: %s\n\n' "$account" "$state" "$ids" "$token_status" "$(root_status)" >&3
-    printf '1) Edit Telegram settings\n2) Change root access\n3) Show recent logs\n4) Display settings\nEnter) Exit\n> ' >&3
+    printf '\nPicogram @VERSION@ · %s (%s)\nTelegram IDs: %s\nBot token: %s\n\n' "$account" "$state" "$ids" "$token_status" >&3
+    printf '1) Edit Telegram settings\n2) Show recent logs\n3) Display settings\nEnter) Exit\n> ' >&3
     IFS= read -r choice <&3 || exit 0
     case "$choice" in
       1) telegram_settings; restart ;;
-      2) root_commands manage ;;
-      3) journalctl -u "$service" -n 30 --no-pager >&3 ;;
-      4) display_settings ;;
+      2) journalctl -u "$service" -n 30 --no-pager >&3 ;;
+      3) display_settings ;;
       '') exit 0 ;;
-      *) printf 'Choose 1, 2, 3, or 4.\n' >&3 ;;
+      *) printf 'Choose 1, 2, or 3.\n' >&3 ;;
     esac
   done
 fi
@@ -229,7 +175,6 @@ systemd-analyze verify "$stage/$service" || fail 'Service validation failed. Pic
 printf 'Picogram · setup for %s (Pi %s)\n' "$account" "$version"
 if [[ ! -s $config/allowed-users || ! -s $config/telegram-token ]]; then
   telegram_settings
-  if [[ -z $installed_user ]]; then root_commands setup; fi
 fi
 head -n "$((payload - 2))" -- "$0" > "$stage/setup"
 
