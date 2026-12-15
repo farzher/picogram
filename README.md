@@ -21,7 +21,7 @@ Create your bot and get your token from [@BotFather](https://t.me/BotFather).
 ## Personality and memory
 
 - `/var/lib/picogram/SOUL.md`
-- `/var/lib/picogram/MEMORY.md` — maintained automatically
+- `/var/lib/picogram/MEMORY.md`
 
 ## Requirements
 
