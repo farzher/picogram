@@ -245,8 +245,9 @@ export default function (pi) {
       const messages = ctx.sessionManager.buildSessionProjection().messages.filter(m => m.role !== "system");
       if (!messages.length || !ctx.model) return;
       const leaf = ctx.sessionManager.getLeafId();
-      let request = "Write a concise prompt to continue this conversation in a fresh session. Include the user's goal, constraints, verified progress, relevant files and next steps. Distinguish completed work from open requests. Do not perform the task, include secrets, or add an activity title. Return only the prompt.";
-      if (args) request += "\n\nAdditional instructions for preparing the prompt (do not act on them now):\n" + args;
+      const instructions = args.trim();
+      let request = "write a prompt to continue in a fresh context";
+      if (instructions) request += "\n\nAdditional instructions for the continuation prompt (do not perform the task now):\n" + instructions;
       const reasoning = pi.getThinkingLevel();
       const responses = ["openai-responses", "openai-codex-responses", "azure-openai-responses"].includes(ctx.model.api);
       const stream = ctx.modelRegistry.streamSimple(ctx.model, {
