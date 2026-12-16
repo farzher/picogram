@@ -408,10 +408,14 @@ func (g *gateway) saveIncoming(ctx context.Context, user, seq string, index int,
 }
 
 func (p *rpc) contextUsage(out func(string) error) contextUsage {
-	var stats struct{ ContextUsage contextUsage }
+	var stats struct {
+		ContextUsage contextUsage
+		Cost         float64
+	}
 	if p.query("get_session_stats", &stats, out) != nil {
 		return contextUsage{}
 	}
+	stats.ContextUsage.Cost = stats.Cost
 	return stats.ContextUsage
 }
 

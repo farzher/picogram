@@ -80,6 +80,7 @@ func newSession(refs string) (string, error) {
 type contextUsage struct {
 	Tokens        *int
 	ContextWindow int
+	Cost          float64
 }
 
 type sessionRef struct {

@@ -19,12 +19,16 @@ func relativeAge(d time.Duration) string {
 }
 
 func (u contextUsage) suffix() string {
+	var label string
+	if u.Cost > 0 {
+		label = fmt.Sprintf(" · $%.3f", u.Cost)
+	}
 	if u.Tokens != nil && *u.Tokens == 0 {
-		return " · 0%"
+		return label + " · 0%"
 	}
 	if u.Tokens == nil || u.ContextWindow <= 0 {
-		return ""
+		return label
 	}
 	pct := 100 * float64(*u.Tokens) / float64(u.ContextWindow)
-	return fmt.Sprintf(" · %.0f%%", max(1, pct))
+	return label + fmt.Sprintf(" · %.0f%%", max(1, pct))
 }
