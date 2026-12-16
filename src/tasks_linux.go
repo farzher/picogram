@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -77,6 +78,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 		ref.Used = time.Now()
 		usage, ok := pi.contextUsage(quiet)
 		if ok {
+			usage.Cost += ref.HandoffCost
 			ref.Usage = usage
 		}
 		return ok, storeRef(*ref)
@@ -214,6 +216,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			return pi.settings(cmd, arg, &p, savePrefs, out)
 		})
 	}
+	var handoffHeader string
 	if cmd == "/handoff" {
 		ref, e := readRef(refs, p.Session)
 		if e != nil {
@@ -222,6 +225,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 		if ref.Preview == "" {
 			return result{Notice: "No conversation to hand off. Send a message first."}, nil
 		}
+		status(activityEvent{kind: contextUpdated, usage: ref.Usage})
 		prepared, e := g.withPi(ctx, sessions, p.Session, func(pi *rpc) (result, error) {
 			if e := pi.prepare(&p, savePrefs, quiet); e != nil {
 				return result{}, e
@@ -241,19 +245,35 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			}
 			return result{Notice: "Handoff helper unavailable. Check the Picogram installation.", Failed: true}, nil
 		})
-		if e != nil || prepared.Failed || prepared.editorText == "" || ctx.Err() != nil {
+		var handoff struct {
+			Prompt string
+			Cost   float64
+		}
+		if e != nil || prepared.Failed || json.Unmarshal([]byte(prepared.editorText), &handoff) != nil || strings.TrimSpace(handoff.Prompt) == "" {
 			if prepared.Notice == "" {
 				prepared.Notice = "Couldn’t prepare a handoff. The original session is still selected."
 			}
 			prepared.Failed, prepared.Files = true, false
 			return prepared, e
 		}
-		m.Text = prepared.editorText
+		ref.HandoffCost += handoff.Cost
+		ref.Usage.Cost += handoff.Cost
+		if e := storeRef(ref); e != nil {
+			return r, e
+		}
+		if e := ctx.Err(); e != nil {
+			return r, e
+		}
+		status(activityEvent{kind: contextUpdated, usage: ref.Usage})
+		handoffHeader = "**Handoff · Previous session" + ref.Usage.suffix() + "**"
+		if handoff.Cost > 0 {
+			handoffHeader += fmt.Sprintf("\nIncludes $%.4f for this handoff.", handoff.Cost)
+		}
+		m.Text = handoff.Prompt
 		p.Session, e = newSession(refs)
 		if e != nil {
 			return r, diskError{e}
 		}
-		status(activityEvent{kind: continuing})
 	}
 	if cmd == "/queue" || cmd == "/q" {
 		if arg == "" {
@@ -353,6 +373,10 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			if e := savePrefs(); e != nil {
 				return result{}, e
 			}
+			if e := out(handoffHeader + "\n\n" + text); e != nil {
+				return result{}, e
+			}
+			status(activityEvent{kind: continuing, usage: ref.Usage})
 		}
 		reply, e := pi.prompt(ctx, text, mime, image, ref.Usage, out, status, func(task context.Context, responses <-chan bool) error {
 			return g.steer(task, pi, filepath.Base(dir), responses)

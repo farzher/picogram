@@ -90,6 +90,7 @@ type sessionRef struct {
 	Name, Preview string
 	Used          time.Time
 	Usage         contextUsage
+	HandoffCost   float64 `json:",omitempty"` // Included in Usage.Cost, but not in Pi's turn stats.
 }
 
 func readRef(refs, id string) (sessionRef, error) {

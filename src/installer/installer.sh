@@ -254,8 +254,9 @@ export default function (pi) {
       if (response.stopReason !== "stop" || ctx.sessionManager.getLeafId() !== leaf) return;
       const prompt = response.content.filter(c => c.type === "text").map(c => c.text).join("\n").trim();
       if (!prompt) return;
-      pi.appendEntry("fresh-handoff", { prompt, request, generatedAt: new Date().toISOString() });
-      ctx.ui.setEditorText(prompt);
+      const handoff = { prompt, cost: response.usage.cost.total };
+      pi.appendEntry("fresh-handoff", { ...handoff, request, generatedAt: new Date().toISOString() });
+      ctx.ui.setEditorText(JSON.stringify(handoff));
     },
   });
   pi.on("before_provider_request", ({ payload }, ctx) => {

@@ -70,6 +70,12 @@ func (o *output) status(event activityEvent) {
 		a.stage, a.heading = "", ""
 		a.title = event.step.label
 		o.complete = o.answerStarted
+	case continuing:
+		// Seal the handoff prompt before the fresh session starts streaming.
+		o.complete = o.answerStarted
+		o.advance()
+		a.contextLabel = event.usage.suffix()
+		a.apply(event)
 	case turnStarted:
 		a.title = ""
 		o.advance()
@@ -397,11 +403,11 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 	var taskResult result
 	var draftID int64 // Zero disables drafts for menu edits and delivery retries.
 	var stopTyping context.CancelFunc
+	prompt, phase := taskMode(j.Message.Text)
 	if !recovered {
 		if e := save(filepath.Join(dir, "running.json"), true); e != nil {
 			return e
 		}
-		prompt, phase := taskMode(j.Message.Text)
 		o.activity.phase = phase
 		if prompt || phase != starting {
 			const maxDraftID = 1<<31 - 1
@@ -427,6 +433,13 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 		stopTyping = cancelTyping
 		defer cancelTyping()
 		go g.tg.keepTyping(typingCtx, j.Message.Chat.ID)
+		if phase == preparingHandoff {
+			// Include the saved session usage in the very first draft.
+			select {
+			case <-updates:
+			case <-done:
+			}
+		}
 	}
 	chat := j.Message.Chat.ID
 	backoff := time.Second
@@ -519,7 +532,9 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 				}
 			}
 			waitForLog := false
-			if overflow || finished || (visible && (full || draftID == 0)) {
+			// Fresh-session activity belongs after the handoff, even on delivery retries.
+			handoff := phase == preparingHandoff && prior && p.Answer == 0
+			if !handoff && (overflow || finished || (visible && (full || draftID == 0))) {
 				firstLog := !p.ActivitySent && (!p.HadText || p.ActivityPages > 0 || p.Answer > 0)
 				updateLog := finished && p.ActivityMessage != 0 && activity != savedActivity
 				if overflow || (activity.plain != "" && (firstLog || updateLog)) {
