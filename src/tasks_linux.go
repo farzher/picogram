@@ -59,10 +59,13 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 		}
 		return nil
 	}
-	refresh := func(pi *rpc, ref *sessionRef) error {
+	refresh := func(pi *rpc, ref *sessionRef) (bool, error) {
 		ref.Used = time.Now()
-		ref.Usage = pi.contextUsage(quiet)
-		return storeRef(*ref)
+		usage, ok := pi.contextUsage(quiet)
+		if ok {
+			ref.Usage = usage
+		}
+		return ok, storeRef(*ref)
 	}
 	sessionStatus := func(heading string) (result, error) {
 		// Ask Pi instead of guessing from settings: models can clamp thinking,
@@ -81,7 +84,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			if e != nil {
 				return result{}, e
 			}
-			if e := refresh(pi, &ref); e != nil {
+			if _, e := refresh(pi, &ref); e != nil {
 				return result{}, e
 			}
 			return result{Notice: sessionNotice(s)}, nil
@@ -175,7 +178,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 					}
 					return result{Notice: "Pi couldn’t compact this session. Check /model and try again.", Failed: true}, nil
 				}
-				if e := refresh(pi, &ref); e != nil {
+				if _, e := refresh(pi, &ref); e != nil {
 					return result{}, e
 				}
 				return result{Notice: sessionHeading(ref.caption(), p.Session) + ref.Usage.suffix() + "\n\nEarlier messages summarized.", HTML: true}, nil
@@ -270,16 +273,18 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 		if ref.Preview == "" {
 			ref.Preview = cleanName(preview)
 		}
-		ref.Used = time.Now()
-		if e := storeRef(ref); e != nil {
+		if _, e := refresh(pi, &ref); e != nil {
 			return result{}, e
 		}
-		reply, e := pi.prompt(ctx, text, mime, image, out, status, func(task context.Context, responses <-chan bool) error {
+		reply, e := pi.prompt(ctx, text, mime, image, ref.Usage, out, status, func(task context.Context, responses <-chan bool) error {
 			return g.steer(task, pi, filepath.Base(dir), responses)
 		})
 		if e == nil && !reply.Failed && ctx.Err() == nil {
-			e = refresh(pi, &ref)
-			status(activityEvent{kind: contextUpdated, usage: ref.Usage})
+			var refreshed bool
+			refreshed, e = refresh(pi, &ref)
+			if refreshed {
+				status(activityEvent{kind: contextUpdated, usage: ref.Usage})
+			}
 		}
 		return reply, e
 	})
@@ -407,16 +412,16 @@ func (g *gateway) saveIncoming(ctx context.Context, user, seq string, index int,
 	return path, nil, "", nil
 }
 
-func (p *rpc) contextUsage(out func(string) error) contextUsage {
+func (p *rpc) contextUsage(out func(string) error) (contextUsage, bool) {
 	var stats struct {
 		ContextUsage contextUsage
 		Cost         float64
 	}
 	if p.query("get_session_stats", &stats, out) != nil {
-		return contextUsage{}
+		return contextUsage{}, false
 	}
 	stats.ContextUsage.Cost = stats.Cost
-	return stats.ContextUsage
+	return stats.ContextUsage, true
 }
 
 func sessionHeading(label, id string) string {

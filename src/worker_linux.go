@@ -219,7 +219,7 @@ func (g *gateway) control(j job, seq string) result {
 		status += "\n<b>Thinking:</b> " + html.EscapeString(p.Thinking)
 	}
 	if cmd == "/start" || cmd == "/help" {
-		status = "<b>Picogram</b> · Lightweight pi.dev agent in Telegram\n\n" + status + "\n\n" + helpText
+		status = "<b>Picogram " + version + "</b> · Lightweight pi.dev agent in Telegram\n\n" + status + "\n\n" + helpText
 	}
 	return result{Notice: status, HTML: true, Keyboard: keys}
 }

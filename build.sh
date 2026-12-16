@@ -9,7 +9,7 @@ mkdir -p dist
 stage=$(mktemp -d ./dist/.build.XXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
 for arch in amd64 arm64; do
-  CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -C src -trimpath -ldflags='-s -w' -o "../$stage/picogram-$arch" .
+  CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -C src -trimpath -ldflags="-s -w -X main.version=$version" -o "../$stage/picogram-$arch" .
 done
 tr -d '\r' < src/installer/picogram.service > "$stage/picogram.service"
 {

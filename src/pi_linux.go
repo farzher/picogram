@@ -428,10 +428,7 @@ func (p *rpc) query(kind string, dst any, notify func(string) error) error {
 	return nil
 }
 
-func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, notify func(string) error, status func(activityEvent), steer func(context.Context, <-chan bool) error) (_ result, err error) {
-	// Start with session totals, then use assistant events rather
-	// than polling Pi or interrupting the prompt's RPC stream.
-	usage := p.contextUsage(func(string) error { return nil })
+func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usage contextUsage, notify func(string) error, status func(activityEvent), steer func(context.Context, <-chan bool) error) (_ result, err error) {
 	status(activityEvent{kind: contextUpdated, usage: usage})
 	const id = "prompt"
 	e := p.write(func(w io.Writer) error {

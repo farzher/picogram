@@ -19,6 +19,7 @@ import (
 	"time"
 )
 
+var version = "dev"
 var tokenPattern = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9_-]+$`)
 
 type gateway struct {
@@ -36,6 +37,10 @@ type gateway struct {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Println("Picogram", version)
+		return
+	}
 	if len(os.Args) == 1 {
 		const setup = "/usr/local/libexec/picogram/setup"
 		if e := syscall.Exec("/bin/bash", []string{"bash", setup}, os.Environ()); e != nil {

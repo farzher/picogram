@@ -21,7 +21,7 @@ func relativeAge(d time.Duration) string {
 func (u contextUsage) suffix() string {
 	var label string
 	if u.Cost > 0 {
-		label = fmt.Sprintf(" · $%.3f", u.Cost)
+		label = fmt.Sprintf(" · $%.2f", max(0.01, u.Cost))
 	}
 	if u.Tokens != nil && *u.Tokens == 0 {
 		return label + " · 0%"
