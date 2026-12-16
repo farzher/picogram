@@ -17,8 +17,11 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
+const richLimit = 32768
+const regularLimit = 4096
 const maxDownload = 20_000_000
 const maxUpload = 50_000_000
 
@@ -352,6 +355,16 @@ func (t *telegram) draft(ctx context.Context, chat, id int64, text string, activ
 		if live {
 			// Keep streamed paragraphs in the feed. The completed disclosure
 			// supplies Telegram's full-width separator above the answer.
+			// Keep the preview within budget without advancing the saved page.
+			if left := activity.richBudget() - 2; len(text) > left {
+				for i := range text {
+					if left <= 0 {
+						text = text[:i]
+						break
+					}
+					left--
+				}
+			}
 			tail := telegramRichHTML(text)
 			e = tryActivitySparkle(&t.noRichSparkle, func(sparkle bool) error {
 				return send(activity.draftMarkup(true, sparkle) + tail)
@@ -377,7 +390,7 @@ func (t *telegram) draft(ctx context.Context, chat, id int64, text string, activ
 		var tail string
 		if text != "" {
 			plain += "\n\n" + text
-			if telegramUnits(plain) > 4096 {
+			if telegramUnits(plain) > regularLimit {
 				return apiError{code: 400}
 			}
 			tail = "\n\n" + telegramHTML(text)
@@ -448,19 +461,34 @@ func (a activityPreview) regular() (plain, formatted string) {
 		"<blockquote expandable><b>" + html.EscapeString(a.summary) + "</b>\n" + html.EscapeString(a.plain) + "</blockquote>"
 }
 
+func (a activityPreview) richBudget() int {
+	return richLimit - utf8.RuneCountInString(a.plain) - utf8.RuneCountInString(a.header) - utf8.RuneCountInString(a.summary)
+}
+
+func (a activityPreview) regularBudget() int {
+	if a.plain == "" {
+		return regularLimit
+	}
+	limit := regularLimit - telegramUnits(a.plain) - 2
+	if a.summary != "" {
+		limit -= telegramUnits(a.summary) + 1
+	}
+	return limit
+}
+
 func regularReply(text string, activity activityPreview) (plain, formatted string, fits bool) {
+	if telegramUnits(text) > activity.regularBudget() {
+		return "", "", false
+	}
 	plain, formatted = activity.regular()
 	if plain == "" {
 		return text, telegramHTML(text), true
 	}
-	if telegramUnits(plain)+2+telegramUnits(text) > 4096 {
-		return "", "", false
-	}
 	return plain + "\n\n" + text, formatted + "\n\n" + telegramHTML(text), true
 }
 
-func (t *telegram) reply(ctx context.Context, chat, id int64, text string, wasRich bool, activity activityPreview) (int64, bool, error) {
-	if wasRich || (id == 0 && !t.noRichSend.Load()) {
+func (t *telegram) reply(ctx context.Context, chat, id int64, text string, tryRich bool, activity activityPreview) (int64, bool, error) {
+	if tryRich {
 		if formatted := richReplyHTML(text, activity); formatted != "" {
 			args := map[string]any{"chat_id": chat, "rich_message": richContent{HTML: formatted}}
 			sent, e := t.sendOrEdit(ctx, "sendRichMessage", id, args)

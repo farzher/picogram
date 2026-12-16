@@ -15,10 +15,10 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
-const pageBytes = 3800
 const maxOutput = 256 << 10
 const (
 	activityRetry = time.Second      // Back off only after a failed progress update.
@@ -55,6 +55,7 @@ type output struct {
 	capped        bool
 	updates       chan<- struct{}
 	activity      activityLog
+	handoffDraft  strings.Builder // Ephemeral only; never enter the reply or retry log.
 	answers       []answerRange
 	complete      bool
 	answerStarted bool
@@ -70,20 +71,24 @@ func (o *output) status(event activityEvent) {
 		a.stage, a.heading = "", ""
 		a.title = event.step.label
 		o.complete = o.answerStarted
+	case handoffDelta:
+		o.handoffDraft.WriteString(event.step.label)
 	case continuing:
+		o.handoffDraft.Reset()
 		// Seal the handoff prompt before the fresh session starts streaming.
 		o.complete = o.answerStarted
-		o.advance()
+		o.advance(a.summary("Prepared handoff"))
+		a.started = time.Now()
 		a.contextLabel = event.usage.suffix()
 		a.apply(event)
 	case turnStarted:
 		a.title = ""
-		o.advance()
+		o.advance("")
 		a.apply(event)
 	case progressParagraph:
 		// Never move a completed reply or a page/edit already in flight.
 		if o.answerStarted && !o.complete && !o.answerFixed {
-			text, n, full, err := page(o.f, o.answerOffset)
+			text, n, full, err := page(o.f, o.answerOffset, int64(o.size), activityDraftLimit-1, true)
 			if err == nil && !full {
 				a.append(activityEvent{kind: progressParagraph, step: activityStep{label: strings.TrimSpace(text)}})
 				o.answerOffset += int64(n)
@@ -100,9 +105,9 @@ func (o *output) status(event activityEvent) {
 // Keep the usual combined final layout unless Pi actually continues. Freeze
 // the preceding reply before later tool progress can move the live offset.
 // Caller holds activity.mu.
-func (o *output) advance() {
+func (o *output) advance(handoffSummary string) {
 	if o.complete {
-		o.answers = append(o.answers, answerRange{o.answerOffset, int64(o.size)})
+		o.answers = append(o.answers, answerRange{o.answerOffset, int64(o.size), handoffSummary})
 		o.answerOffset = int64(o.size)
 		o.complete, o.answerStarted, o.answerFixed = false, false, false
 	}
@@ -120,7 +125,7 @@ func (o *output) append(s string) error {
 		return nil
 	}
 	o.activity.mu.Lock()
-	o.advance()
+	o.advance("")
 	// Pi separates successive assistant messages with a blank line. A new
 	// answer following a progress paragraph no longer needs that separator.
 	if o.answerOffset > 0 && int64(o.size) == o.answerOffset {
@@ -148,22 +153,35 @@ func (o *output) append(s string) error {
 	return nil
 }
 
-func page(f io.ReaderAt, offset int64) (string, int, bool, error) {
-	var b [pageBytes + 1]byte
-	n, e := f.ReadAt(b[:], offset)
-	if e != nil && e != io.EOF {
-		return "", 0, false, e
+// Telegram limits characters, but delivery checkpoints always count file bytes.
+func page(f io.ReaderAt, start, end int64, limit int, regular bool) (string, int, bool, error) {
+	if end <= start {
+		return "", 0, false, nil
 	}
-	full := n > pageBytes
-	if full {
-		n = pageBytes
-		for n > 0 && !utf8.RuneStart(b[n]) {
-			n--
+	buf := make([]byte, min(end-start, int64(utf8.UTFMax*limit+1)))
+	if _, err := f.ReadAt(buf, start); err != nil {
+		return "", 0, false, err
+	}
+	text := string(buf)
+	for i, ch := range text {
+		if regular {
+			limit -= utf16.RuneLen(ch)
+		} else {
+			limit--
 		}
+		if limit >= 0 {
+			continue
+		}
+		part := text[:i]
+		for _, sep := range []string{"\n\n", "\n", ". ", " "} {
+			if j := strings.LastIndex(part, sep); j >= i/2 {
+				part = part[:j+len(sep)]
+				break
+			}
+		}
+		return strings.ToValidUTF8(part, "�"), len(part), true, nil
 	}
-	// A concurrent WriteAt reader sees whole UTF-8 writes on Linux; after
-	// a crash, replace any torn suffix instead of stalling the cursor.
-	return strings.ToValidUTF8(string(b[:n]), "�"), n, full, nil
+	return strings.ToValidUTF8(text, "�"), len(text), false, nil
 }
 
 var controlRetry = errors.New("deferred control reply")
@@ -404,7 +422,13 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 	var draftID int64 // Zero disables drafts for menu edits and delivery retries.
 	var stopTyping context.CancelFunc
 	prompt, phase := taskMode(j.Message.Text)
-	if !recovered {
+	if recovered {
+		info, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		o.size = int(info.Size())
+	} else {
 		if e := save(filepath.Join(dir, "running.json"), true); e != nil {
 			return e
 		}
@@ -445,6 +469,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 	backoff := time.Second
 	last := "" // Last durable send/edit, not the ephemeral draft.
 	activityRejected := false
+	regularOnly := false
 	var preview draftView
 	var savedActivity activityPreview
 	var nextLive, nextPage, nextActivity, nextDelivery, refreshAt time.Time
@@ -479,6 +504,9 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 			var n int
 			var full bool
 			var live activityPreview
+			var handoffDraft, handoffSummary string
+			var header activityPreview
+			var started time.Time
 			pages := r.ActivityPages
 			activity := activityPreview{plain: r.ActivityText, html: r.ActivityHTML, rich: r.ActivityRich, summary: r.ActivitySummary}
 			answers, offset := r.Answers, r.AnswerOffset
@@ -491,24 +519,42 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 			// After a durable reply, don't commit speculative tool progress as
 			// a second Telegram message just because the first draft is gone.
 			allowEdit := p.Answer == 0 || p.Message != 0
-			endAnswer := false
+			// The handoff has its own disclosure; it doesn't count as a page of the fresh reply.
+			freshReply := p.Answer == 1 && len(answers) > 0 && answers[0].HandoffSummary != "" && p.Offset == 0 && p.Message == 0
+			canCombine := !p.HadText || freshReply
+			regular := regularOnly || (p.Message == 0 && g.tg.noRichSend.Load()) || (p.Message != 0 && !p.Rich)
+			end := int64(o.size)
 			if prior {
 				span := answers[p.Answer]
-				text, n, full, e = page(io.NewSectionReader(f, span.Start, span.End-span.Start), p.Offset)
-				// Treat a message boundary like a page break, even for short replies.
-				endAnswer, full = !full, true
-			} else if finished || o.answerStarted {
-				text, n, full, e = page(f, offset+p.Offset)
-				if !finished && (full || (draftID == 0 && allowEdit)) {
+				offset, end, handoffSummary = span.Start, span.End, span.HandoffSummary
+				if handoffSummary != "" && p.Offset == 0 {
+					const note = "Kept the model and thinking settings. Use /resume to return to the original session."
+					header = activityPreview{summary: handoffSummary, plain: note, rich: "<p>" + note + "</p>"}
+				}
+			}
+			if prior || finished || (o.answerStarted && (phase != preparingHandoff || len(answers) > 0)) {
+				limit := header.richBudget()
+				if regular {
+					limit = header.regularBudget()
+				} else if finished && !prior && canCombine && !p.ActivitySent {
+					limit = activity.richBudget()
+				}
+				text, n, full, e = page(f, offset+p.Offset, end, limit, regular)
+				if !prior && !finished && (full || (draftID == 0 && allowEdit)) {
 					o.answerFixed = true
 				}
 			}
+			// Treat a completed reply boundary like a page break.
+			endAnswer := prior && !full
+			full = full || prior
 			if !finished {
 				pages = o.activity.pages
 				if full || draftID == 0 {
 					activity = o.activity.feed()
 				} else if !p.ActivitySent && p.Message == 0 && p.Offset == 0 {
+					started = o.activity.started
 					live = o.activity.live(time.Now())
+					handoffDraft = o.handoffDraft.String()
 				}
 				o.activity.mu.Unlock()
 			}
@@ -522,7 +568,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 			// Completion can beat the draft interval. Stream the missing tail
 			// once, with the saved layout, before replacing the draft.
 			if finished && !overflow && !r.Failed && draftID != 0 && !full && visible && preview != (draftView{}) &&
-				!p.HadText && !p.ActivitySent && !now.Before(deliveryTime(time.Time{})) {
+				canCombine && !p.ActivitySent && !now.Before(deliveryTime(time.Time{})) {
 				final := draftView{text: text, activity: activity}
 				if preview != final {
 					attempt, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
@@ -533,8 +579,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 			}
 			waitForLog := false
 			// Fresh-session activity belongs after the handoff, even on delivery retries.
-			handoff := phase == preparingHandoff && prior && p.Answer == 0
-			if !handoff && (overflow || finished || (visible && (full || draftID == 0))) {
+			if handoffSummary == "" && (overflow || finished || (visible && (full || (draftID == 0 && !freshReply)))) {
 				firstLog := !p.ActivitySent && (!p.HadText || p.ActivityPages > 0 || p.Answer > 0)
 				updateLog := finished && p.ActivityMessage != 0 && activity != savedActivity
 				if overflow || (activity.plain != "" && (firstLog || updateLog)) {
@@ -546,17 +591,21 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 								return err
 							}
 							activity = activityPreview{plain: part.Plain, html: part.HTML}
-						} else if finished && firstLog && !p.HadText && visible && !full {
+						} else if finished && firstLog && canCombine && visible && !prior {
 							// Keep the one-message draft layout when no page or log
 							// has already been committed. Checkpoint both together.
 							attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
-							_, _, err := g.tg.reply(attempt, chat, 0, text, false, activity)
+							_, _, err := g.tg.reply(attempt, chat, 0, text, !regular, activity)
 							cancel()
 							if err == nil {
 								p.Offset += int64(n)
 								p.HadText, p.ActivitySent = true, true
 								if err = save(pp, p); err != nil {
 									return err
+								}
+								if full {
+									nextPage = time.Now().Add(editInterval)
+									continue
 								}
 								break
 							}
@@ -615,7 +664,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 			if visible {
 				view = draftView{text: text, activity: live}
 			} else if !activityRejected {
-				view.activity = live
+				view = draftView{text: handoffDraft, activity: live}
 				nextDraft = &nextActivity
 			}
 			// Reuse the progress draft ID for the combined view. Never start a
@@ -652,7 +701,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 					refreshAt = sentAt.Add(draftRefresh)
 					if view.activity.header != "" {
 						// Tick on elapsed seconds, independent of Pi events and send latency.
-						refreshAt = o.activity.started.Add(now.Sub(o.activity.started).Truncate(time.Second) + time.Second)
+						refreshAt = started.Add(now.Sub(started).Truncate(time.Second) + time.Second)
 					}
 					wakeAt = refreshAt
 				} else {
@@ -672,7 +721,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 					wakeAt, coalesce = notBefore, true
 				} else {
 					attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
-					id, rich, e := g.tg.reply(attempt, chat, p.Message, text, p.Rich, activityPreview{})
+					id, rich, e := g.tg.reply(attempt, chat, p.Message, text, !regular, header)
 					cancel()
 					if e == nil {
 						backoff, nextDelivery = time.Second, time.Time{}
@@ -684,6 +733,10 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 								return e
 							}
 						}
+					} else if !regular && richFallback(e, nil) && telegramUnits(text) > header.regularBudget() {
+						// A definite rejection is safe to retry at the same byte offset.
+						regularOnly = true
+						continue
 					} else if permanent(e) {
 						dead = true
 						log.Printf("job %s: %v; retaining result", filepath.Base(dir), e)
@@ -697,6 +750,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 				if n > 0 {
 					p.Offset += int64(n)
 					if endAnswer {
+						regularOnly = false
 						p.Answer++
 						p.Offset = 0
 					}

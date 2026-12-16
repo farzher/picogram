@@ -27,6 +27,7 @@ const (
 	toolFinished
 	compacting
 	preparingHandoff
+	handoffDelta
 	continuing
 	creatingSession
 	openingSession
@@ -238,12 +239,16 @@ func (a *activityLog) completed(failureTitle string) activityPreview {
 				title += "s"
 			}
 		}
-		if title != "" {
-			title += " · "
-		}
-		view.summary = title + elapsed(time.Since(a.started)) + a.contextLabel
+		view.summary = a.summary(title)
 	}
 	return view
+}
+
+func (a *activityLog) summary(title string) string {
+	if title != "" {
+		title += " · "
+	}
+	return title + elapsed(time.Since(a.started)) + a.contextLabel
 }
 
 // Replace only the timer we appended. Earlier pages may already be delivered.

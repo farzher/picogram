@@ -216,7 +216,6 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			return pi.settings(cmd, arg, &p, savePrefs, out)
 		})
 	}
-	var handoffHeader string
 	if cmd == "/handoff" {
 		ref, e := readRef(refs, p.Session)
 		if e != nil {
@@ -240,7 +239,11 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			}
 			for _, c := range list.Commands {
 				if c.Name == "picogram-handoff" && c.Source == "extension" {
-					return pi.prompt(ctx, "/picogram-handoff "+arg, "", nil, ref.Usage, quiet, func(activityEvent) {}, nil)
+					return pi.prompt(ctx, "/picogram-handoff "+arg, "", nil, ref.Usage, quiet, func(event activityEvent) {
+						if event.kind == handoffDelta {
+							status(event)
+						}
+					}, nil)
 				}
 			}
 			return result{Notice: "Handoff helper unavailable. Check the Picogram installation.", Failed: true}, nil
@@ -265,10 +268,6 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			return r, e
 		}
 		status(activityEvent{kind: contextUpdated, usage: ref.Usage})
-		handoffHeader = "**Handoff · Previous session" + ref.Usage.suffix() + "**"
-		if handoff.Cost > 0 {
-			handoffHeader += fmt.Sprintf("\nIncludes $%.4f for this handoff.", handoff.Cost)
-		}
 		m.Text = handoff.Prompt
 		p.Session, e = newSession(refs)
 		if e != nil {
@@ -373,7 +372,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			if e := savePrefs(); e != nil {
 				return result{}, e
 			}
-			if e := out(handoffHeader + "\n\n" + text); e != nil {
+			if e := out(text); e != nil {
 				return result{}, e
 			}
 			status(activityEvent{kind: continuing, usage: ref.Usage})

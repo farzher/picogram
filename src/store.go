@@ -40,7 +40,10 @@ type result struct {
 	Keyboard        keyboard `json:",omitempty"`
 	HTML            bool     `json:",omitempty"` // Gateway-authored notices only.
 }
-type answerRange struct{ Start, End int64 }
+type answerRange struct {
+	Start, End     int64
+	HandoffSummary string `json:",omitempty"`
+}
 
 type progress struct {
 	Answer                          int `json:",omitempty"`

@@ -247,10 +247,18 @@ export default function (pi) {
       const leaf = ctx.sessionManager.getLeafId();
       let request = "Write a concise prompt to continue this conversation in a fresh session. Include the user's goal, constraints, verified progress, relevant files and next steps. Distinguish completed work from open requests. Do not perform the task, include secrets, or add an activity title. Return only the prompt.";
       if (args) request += "\n\nAdditional instructions for preparing the prompt (do not act on them now):\n" + args;
-      const response = await ctx.modelRegistry.streamSimple(ctx.model, {
+      const stream = ctx.modelRegistry.streamSimple(ctx.model, {
         systemPrompt: ctx.getSystemPrompt(),
         messages: [...convertToLlm(messages), { role: "user", content: [{ type: "text", text: request }], timestamp: Date.now() }],
-      }, { reasoning: pi.getThinkingLevel(), signal: ctx.signal, cacheRetention: "none", sessionId: randomUUID() }).result();
+      }, { reasoning: pi.getThinkingLevel(), signal: ctx.signal, cacheRetention: "none", sessionId: randomUUID() });
+      // Reserve room for Telegram's live header. Only the final result is saved.
+      let remaining = 32768 - 128;
+      for await (const event of stream) {
+        if (event.type !== "text_delta" || !event.delta) continue;
+        remaining -= Array.from(event.delta).length;
+        if (remaining >= 0) ctx.ui.setEditorText("handoff-delta:" + event.delta);
+      }
+      const response = await stream.result();
       if (response.stopReason !== "stop" || ctx.sessionManager.getLeafId() !== leaf) return;
       const prompt = response.content.filter(c => c.type === "text").map(c => c.text).join("\n").trim();
       if (!prompt) return;

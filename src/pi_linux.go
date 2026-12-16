@@ -647,7 +647,11 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 		switch r.Type {
 		case "extension_ui_request":
 			if !started && r.Method == "set_editor_text" {
-				editorText = r.Text
+				if delta, ok := strings.CutPrefix(r.Text, "handoff-delta:"); ok {
+					status(activityEvent{kind: handoffDelta, step: activityStep{label: delta}})
+				} else {
+					editorText = r.Text
+				}
 			}
 		case "response":
 			if r.ID == steerID && steerResponses != nil {
