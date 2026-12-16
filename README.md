@@ -11,7 +11,7 @@ https://github.com/user-attachments/assets/d3dce8b6-04e9-4332-8eb5-0d7c787f2126
 ## Install or update
 
 ```sh
-wget -O ~/picogram.sh https://github.com/farzher/picogram/releases/latest/download/picogram.sh && bash ~/picogram.sh
+curl -fsSL https://farzher.github.io/picogram/install.sh | sh
 ```
 
 Updating is graceful. Run `picogram` for settings.
