@@ -639,6 +639,15 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 		}
 		block.stream.add(text, final, show)
 	}
+	finishThinking := func(index int, text, signature string) {
+		parts := summaryParts(signature)
+		if text == "" && thinking[index] == nil {
+			text = strings.Join(parts, "\n\n")
+		}
+		readThinking(index, text, true)
+		summaries += len(parts)
+		showSummary(parts, thinking[index].seen, status)
+	}
 	for {
 		r, e := p.event(notify)
 		if e != nil {
@@ -649,6 +658,19 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 			if !started && r.Method == "set_editor_text" {
 				if delta, ok := strings.CutPrefix(r.Text, "handoff-delta:"); ok {
 					status(activityEvent{kind: handoffDelta, step: activityStep{label: delta}})
+				} else if data, ok := strings.CutPrefix(r.Text, "handoff-thinking:"); ok {
+					var part struct {
+						Index            int
+						Delta, Signature string
+					}
+					if json.Unmarshal([]byte(data), &part) != nil {
+						decodeErrors++
+					} else if part.Signature != "" {
+						finishThinking(part.Index, "", part.Signature)
+					} else {
+						deltas++
+						readThinking(part.Index, part.Delta, false)
+					}
 				} else {
 					editorText = r.Text
 				}
@@ -752,10 +774,7 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 							if strings.TrimSpace(block.Thinking) != "" {
 								nonempty++
 							}
-							readThinking(i, block.Thinking, true)
-							parts := summaryParts(block.ThinkingSignature)
-							summaries += len(parts)
-							showSummary(parts, thinking[i].seen, status)
+							finishThinking(i, block.Thinking, block.ThinkingSignature)
 						case "text":
 							if !textWritten[i] {
 								if e = writeText(block.Text); e != nil {

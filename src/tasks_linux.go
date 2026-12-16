@@ -240,7 +240,8 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			for _, c := range list.Commands {
 				if c.Name == "picogram-handoff" && c.Source == "extension" {
 					return pi.prompt(ctx, "/picogram-handoff "+arg, "", nil, ref.Usage, quiet, func(event activityEvent) {
-						if event.kind == handoffDelta {
+						switch event.kind {
+						case handoffDelta, headingReceived, summaryReceived:
 							status(event)
 						}
 					}, nil)

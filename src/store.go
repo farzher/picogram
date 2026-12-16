@@ -43,6 +43,9 @@ type result struct {
 type answerRange struct {
 	Start, End     int64
 	HandoffSummary string `json:",omitempty"`
+	HandoffText    string `json:",omitempty"`
+	HandoffRich    string `json:",omitempty"`
+	HandoffPages   int    `json:",omitempty"`
 }
 
 type progress struct {

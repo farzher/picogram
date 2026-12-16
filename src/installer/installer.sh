@@ -247,19 +247,42 @@ export default function (pi) {
       const leaf = ctx.sessionManager.getLeafId();
       let request = "Write a concise prompt to continue this conversation in a fresh session. Include the user's goal, constraints, verified progress, relevant files and next steps. Distinguish completed work from open requests. Do not perform the task, include secrets, or add an activity title. Return only the prompt.";
       if (args) request += "\n\nAdditional instructions for preparing the prompt (do not act on them now):\n" + args;
+      const reasoning = pi.getThinkingLevel();
+      const responses = ["openai-responses", "openai-codex-responses", "azure-openai-responses"].includes(ctx.model.api);
       const stream = ctx.modelRegistry.streamSimple(ctx.model, {
         systemPrompt: ctx.getSystemPrompt(),
         messages: [...convertToLlm(messages), { role: "user", content: [{ type: "text", text: request }], timestamp: Date.now() }],
-      }, { reasoning: pi.getThinkingLevel(), signal: ctx.signal, cacheRetention: "none", sessionId: randomUUID() });
-      // Reserve room for Telegram's live header. Only the final result is saved.
+      }, { reasoning, reasoningSummary: responses && reasoning !== "off" ? "detailed" : undefined,
+        signal: ctx.signal, cacheRetention: "none", sessionId: randomUUID() });
+      // Responses streams public summary deltas. For other APIs only accept
+      // explicitly labeled summary parts, filtered by Picogram as in normal turns.
+      const sent = new Set();
+      const thinking = data => ctx.ui.setEditorText("handoff-thinking:" + JSON.stringify(data));
+      function finish(block, index) {
+        if (block?.type !== "thinking" || block.redacted || sent.has(index) || !block.thinkingSignature) return;
+        // Never copy encrypted replay data into the editor RPC.
+        let item;
+        try { item = JSON.parse(block.thinkingSignature); } catch { return; }
+        if (!Array.isArray(item) && item?.type !== "reasoning") return;
+        sent.add(index);
+        thinking({ index, signature: JSON.stringify(item, ["type", "summary", "text"]) });
+      }
+      // Reserve room for Telegram's live header.
       let remaining = 32768 - 128;
       for await (const event of stream) {
+        const index = event.contentIndex;
+        if (responses && event.type === "thinking_delta" && !event.partial?.content[index]?.redacted) {
+          thinking({ index, delta: event.delta });
+        } else if (event.type === "thinking_end") {
+          finish(event.partial?.content[index], index);
+        }
         if (event.type !== "text_delta" || !event.delta) continue;
         remaining -= Array.from(event.delta).length;
         if (remaining >= 0) ctx.ui.setEditorText("handoff-delta:" + event.delta);
       }
       const response = await stream.result();
       if (response.stopReason !== "stop" || ctx.sessionManager.getLeafId() !== leaf) return;
+      response.content.forEach(finish);
       const prompt = response.content.filter(c => c.type === "text").map(c => c.text).join("\n").trim();
       if (!prompt) return;
       const handoff = { prompt, cost: response.usage.cost.total };

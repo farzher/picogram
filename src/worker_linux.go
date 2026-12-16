@@ -72,6 +72,7 @@ func (o *output) status(event activityEvent) {
 		a.title = event.step.label
 		o.complete = o.answerStarted
 	case handoffDelta:
+		a.phase = preparingHandoff
 		o.handoffDraft.WriteString(event.step.label)
 	case continuing:
 		o.handoffDraft.Reset()
@@ -107,7 +108,16 @@ func (o *output) status(event activityEvent) {
 // Caller holds activity.mu.
 func (o *output) advance(handoffSummary string) {
 	if o.complete {
-		o.answers = append(o.answers, answerRange{o.answerOffset, int64(o.size), handoffSummary})
+		span := answerRange{Start: o.answerOffset, End: int64(o.size), HandoffSummary: handoffSummary}
+		if handoffSummary != "" {
+			// Keep overflow page numbers monotonic across the session boundary.
+			a := &o.activity
+			feed := a.feed()
+			span.HandoffText, span.HandoffRich, span.HandoffPages = feed.plain, feed.rich, a.pages
+			a.heading, a.lines, a.units = "", nil, 0
+			a.cached, a.cachedLines = activityPreview{}, 0
+		}
+		o.answers = append(o.answers, span)
 		o.answerOffset = int64(o.size)
 		o.complete, o.answerStarted, o.answerFixed = false, false, false
 	}
@@ -528,8 +538,11 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 				span := answers[p.Answer]
 				offset, end, handoffSummary = span.Start, span.End, span.HandoffSummary
 				if handoffSummary != "" && p.Offset == 0 {
-					const note = "Kept the model and thinking settings. Use /resume to return to the original session."
-					header = activityPreview{summary: handoffSummary, plain: note, rich: "<p>" + note + "</p>"}
+					header = activityPreview{summary: handoffSummary, plain: span.HandoffText, rich: span.HandoffRich}
+					if header.plain == "" {
+						header.plain = "Kept the model and thinking settings. Use /resume to return to the original session."
+						header.rich = "<p>" + header.plain + "</p>"
+					}
 				}
 			}
 			if prior || finished || (o.answerStarted && (phase != preparingHandoff || len(answers) > 0)) {
@@ -564,6 +577,9 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 			sealed := full || finished
 			visible := n > 0 && strings.TrimSpace(text) != ""
 			now := time.Now()
+			if handoffSummary != "" {
+				pages = answers[p.Answer].HandoffPages
+			}
 			overflow := p.ActivityPages < pages
 			// Completion can beat the draft interval. Stream the missing tail
 			// once, with the saved layout, before replacing the draft.
@@ -579,7 +595,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 			}
 			waitForLog := false
 			// Fresh-session activity belongs after the handoff, even on delivery retries.
-			if handoffSummary == "" && (overflow || finished || (visible && (full || (draftID == 0 && !freshReply)))) {
+			if overflow || (handoffSummary == "" && (finished || (visible && (full || (draftID == 0 && !freshReply))))) {
 				firstLog := !p.ActivitySent && (!p.HadText || p.ActivityPages > 0 || p.Answer > 0)
 				updateLog := finished && p.ActivityMessage != 0 && activity != savedActivity
 				if overflow || (activity.plain != "" && (firstLog || updateLog)) {
