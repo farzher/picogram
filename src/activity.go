@@ -266,7 +266,7 @@ func (a *activityLog) live(now time.Time) activityPreview {
 		}
 	}
 	if d >= time.Second {
-		label += "\u2002" + elapsed(d)
+		label += " · " + elapsed(d)
 	}
 	view := a.feedLines(n)
 	view.header = label + a.contextLabel
