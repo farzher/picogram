@@ -581,14 +581,25 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 				pages = answers[p.Answer].HandoffPages
 			}
 			overflow := p.ActivityPages < pages
+			// A failed turn may have activity but no answer. Use its notice as
+			// the reply body, keeping any partial text and its byte offset intact.
+			body := text
+			includeNotice := finished && r.Failed && !full && canCombine && !p.ActivitySent && !p.Notified &&
+				activity.plain != "" && r.Notice != "" && !r.HTML && len(r.Keyboard) == 0 && j.Message.EditMenu == 0
+			if includeNotice {
+				body = r.Notice
+				if visible {
+					body = strings.TrimSpace(text) + "\n\n" + r.Notice
+				}
+			}
 			// Completion can beat the draft interval. Stream the missing tail
 			// once, with the saved layout, before replacing the draft.
-			if finished && !overflow && !r.Failed && draftID != 0 && !full && visible && preview != (draftView{}) &&
+			if finished && !overflow && (includeNotice || (!r.Failed && visible)) && draftID != 0 && !full && preview != (draftView{}) &&
 				canCombine && !p.ActivitySent && !now.Before(deliveryTime(time.Time{})) {
-				final := draftView{text: text, activity: activity}
+				final := draftView{text: body, activity: activity}
 				if preview != final {
 					attempt, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-					_ = g.tg.draft(attempt, chat, draftID, text, final.activity)
+					_ = g.tg.draft(attempt, chat, draftID, final.text, final.activity)
 					cancel()
 					preview = final
 				}
@@ -607,15 +618,16 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 								return err
 							}
 							activity = activityPreview{plain: part.Plain, html: part.HTML}
-						} else if finished && firstLog && canCombine && visible && !prior {
+						} else if finished && firstLog && canCombine && (visible || includeNotice) && !prior {
 							// Keep the one-message draft layout when no page or log
 							// has already been committed. Checkpoint both together.
 							attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
-							_, _, err := g.tg.reply(attempt, chat, 0, text, !regular, activity)
+							_, _, err := g.tg.reply(attempt, chat, 0, body, !regular, activity)
 							cancel()
 							if err == nil {
 								p.Offset += int64(n)
 								p.HadText, p.ActivitySent = true, true
+								p.Notified = p.Notified || includeNotice
 								if err = save(pp, p); err != nil {
 									return err
 								}

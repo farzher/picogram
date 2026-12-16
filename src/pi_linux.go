@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -330,6 +331,7 @@ func (g *gateway) finishPi(p *rpc) (exit error, fatal error) {
 type record struct {
 	Type, ID, Method, Text string
 	Success, Aborted       bool
+	FinalError             string // auto_retry_end
 	Data, Error            json.RawMessage
 	Update                 struct {
 		Type, Delta, Content string
@@ -427,9 +429,9 @@ func (p *rpc) read() (record, error) {
 		switch wire.Type {
 		case "message_end":
 			var m struct {
-				Role, StopReason string
-				Content          json.RawMessage
-				Usage            struct {
+				Role, StopReason, ErrorMessage string
+				Content                        json.RawMessage
+				Usage                          struct {
 					TotalTokens int
 					Cost        struct{ Total float64 }
 				}
@@ -439,6 +441,7 @@ func (p *rpc) read() (record, error) {
 			}
 			wire.Role, wire.StopReason = m.Role, m.StopReason
 			if m.Role == "assistant" {
+				wire.FinalError = m.ErrorMessage
 				wire.MessageContent = m.Content
 				wire.TotalTokens = m.Usage.TotalTokens
 				wire.Cost = m.Usage.Cost.Total
@@ -497,6 +500,57 @@ func (p *rpc) query(kind string, dst any, notify func(string) error) error {
 	return nil
 }
 
+// Provider errors can echo credentials, prompts and entire HTTP bodies. Only
+// carry recognized reasons and explicit wait times into Telegram and result.json.
+var modelStatus = regexp.MustCompile(`(?i)(?:^|\bhttp(?: error)? |\bstatus(?: code)?[: ]+)([45]\d\d)\b`)
+var retryDelay = regexp.MustCompile(`(?i)\b(?:try again in|retry (?:in|after)|please wait) +(~?(?:\d{1,6}(?:\.\d{1,3})? *(?:ms|s|sec(?:onds?)?|m|min(?:utes?)?|h|hours?|days?) *){1,3})\b`)
+
+func modelFailure(detail string) string {
+	msg := strings.ToLower(strings.TrimSpace(detail))
+	var code string
+	if match := modelStatus.FindStringSubmatch(msg); match != nil {
+		code = match[1]
+	}
+	has := func(terms ...string) bool {
+		for _, term := range terms {
+			if strings.Contains(msg, term) {
+				return true
+			}
+		}
+		return false
+	}
+	reason := "The model request failed. No further details are available."
+	switch {
+	case has("context_length_exceeded", "context window", "maximum context length", "prompt is too long", "too many input tokens"):
+		reason = "The conversation exceeded the model’s context limit. Try /compact."
+	case has("usage limit", "usage_limit", "insufficient_quota", "quota exceeded", "credit balance"):
+		reason = "The provider reported a usage or billing limit."
+	case code == "429" || has("rate limit", "rate_limit", "too many requests"):
+		reason = "The provider rate-limited the request."
+	case code == "401" || has("unauthorized", "authentication failed", "invalid_api_key", "incorrect api key", "no api key", "token expired"):
+		reason = "Model authentication failed. Check the provider credentials."
+	case code == "403" || has("permission denied", "forbidden"):
+		reason = "The provider denied access to the model."
+	case has("model_not_found", "model not found"):
+		reason = "The provider couldn’t find the selected model. Check /model."
+	case code == "503" || has("overloaded", "over capacity", "service unavailable"):
+		reason = "The model provider is temporarily unavailable."
+	case code == "504" || code == "408" || has("timeout", "timed out", "etimedout"):
+		reason = "The model request timed out."
+	case has("disconnected", "connection reset", "econnreset", "socket hang up", "fetch failed", "network error", "connection error", "terminated"):
+		reason = "The connection to the model provider failed."
+	case strings.HasPrefix(code, "5") || has("internal server error", "server_error", "bad gateway"):
+		reason = "The model provider reported a server error."
+	}
+	if code != "" {
+		reason = "HTTP " + code + " · " + reason
+	}
+	if match := retryDelay.FindStringSubmatch(detail); match != nil {
+		reason += " Try again in " + strings.TrimSpace(match[1]) + "."
+	}
+	return reason
+}
+
 func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usage contextUsage, notify func(string) error, status func(activityEvent), steer func(context.Context, <-chan bool) error) (_ result, err error) {
 	status(activityEvent{kind: contextUpdated, usage: usage})
 	const id = "prompt"
@@ -532,7 +586,8 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 	if e != nil {
 		return result{}, e
 	}
-	var ack, started, settled, aborted, providerFailed, extensionFailed bool
+	var ack, started, settled, aborted, extensionFailed bool
+	var providerFailure string
 	var editorText string
 	reply := result{Files: true}
 	var steerResponses chan bool
@@ -710,7 +765,14 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 			phase(compacting)
 		case "auto_retry_start":
 			phase(retrying)
-		case "auto_compaction_end", "auto_retry_end":
+		case "auto_retry_end":
+			if r.Success {
+				providerFailure = ""
+			} else if r.FinalError != "" {
+				providerFailure = modelFailure(r.FinalError)
+			}
+			phase(working)
+		case "auto_compaction_end":
 			phase(working)
 		case "tool_execution_start", "tool_execution_end":
 			status(r.Tool)
@@ -811,7 +873,10 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 				// Steering can produce another assistant message in the same run.
 				separateText = wroteText
 				// Pi may recover a provider failure before the run settles.
-				providerFailed = r.StopReason == "error" || r.StopReason == "aborted"
+				providerFailure = ""
+				if r.StopReason == "error" || r.StopReason == "aborted" {
+					providerFailure = modelFailure(r.FinalError)
+				}
 			}
 		case "extension_error":
 			extensionFailed = true
@@ -830,8 +895,8 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 			switch {
 			case aborted:
 				return result{Notice: "Pi stopped.", Failed: true, failureTitle: "Stopped"}, nil
-			case providerFailed:
-				return result{Notice: "Pi's model request failed. Check provider availability and credentials.", Failed: true}, nil
+			case providerFailure != "":
+				return result{Notice: providerFailure, Failed: true}, nil
 			case extensionFailed:
 				return result{Notice: "A Pi extension reported an error.", Failed: true}, nil
 			default:
