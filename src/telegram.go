@@ -302,6 +302,7 @@ func (t *telegram) registerMenu(ctx context.Context) {
 		{"queue", "Queue a separate task"},
 		{"model", "Choose model"},
 		{"thinking", "Set thinking level"},
+		{"update", "Update Picogram"},
 	}
 	attempt, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()

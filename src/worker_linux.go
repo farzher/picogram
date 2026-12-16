@@ -351,7 +351,7 @@ func taskMode(text string) (prompt bool, phase activityKind) {
 		return false, starting
 	case "/compact":
 		return false, compacting
-	case "/model", "/thinking", "/sessions", "/name", "/unname":
+	case "/model", "/thinking", "/sessions", "/name", "/unname", "/update":
 		return false, starting
 	}
 	return true, starting

@@ -45,13 +45,26 @@ type gateway struct {
 	idle         <-chan *rpc // Owned by the serial task worker.
 }
 
+const setup = "/usr/local/libexec/picogram/setup"
+
+func updateCommand(ctx context.Context) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "/usr/bin/sudo", "-n", "--", setup, "--update")
+	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
+	return cmd
+}
+
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
 		fmt.Println("Picogram", version)
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "update" {
+		cmd := updateCommand(context.Background())
+		if e := syscall.Exec(cmd.Path, cmd.Args, cmd.Env); e != nil {
+			log.Fatalf("queue Picogram update: %v", e)
+		}
+	}
 	if len(os.Args) == 1 {
-		const setup = "/usr/local/libexec/picogram/setup"
 		if e := syscall.Exec("/bin/bash", []string{"bash", setup}, os.Environ()); e != nil {
 			log.Fatalf("open Picogram settings: %v", e)
 		}

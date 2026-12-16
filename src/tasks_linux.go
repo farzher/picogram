@@ -25,6 +25,20 @@ type piState struct {
 func (g *gateway) perform(ctx context.Context, dir string, j job, out func(string) error, status func(activityEvent)) (r result, err error) {
 	m := j.Message
 	cmd, arg := command(m.Text)
+	if cmd == "/update" {
+		if arg != "" {
+			return result{Notice: "Use /update without arguments to install the latest Picogram release."}, nil
+		}
+		// Stay on the normal job lane: its shared queue lock protects this reply
+		// from the updater's restart. Never forward sudo or curl diagnostics.
+		check, cancel := context.WithTimeout(ctx, 25*time.Second)
+		defer cancel()
+		output, err := updateCommand(check).Output()
+		if err != nil {
+			return result{Notice: "Couldn’t confirm the update. Run picogram update on the server to check GitHub access and noninteractive sudo permissions.", Failed: true}, nil
+		}
+		return result{Notice: strings.TrimSpace(string(output))}, nil
+	}
 	user := g.userDir(m.From.ID)
 	sessions := filepath.Join(user, "sessions")
 	refs := filepath.Join(user, "refs")

@@ -8,7 +8,7 @@ fail() { printf 'Picogram: %s\n' "$*" >&2; exit 1; }
 manager=/usr/local/libexec/picogram/setup
 case "${1:-}" in
   --help|-h)
-    printf '%s\n' 'Install or update: bash picogram.sh' 'After installing, run picogram to view or change settings.'
+    printf '%s\n' 'Install or update: bash picogram.sh' 'Queue an unattended update: picogram update' 'After installing, run picogram to view or change settings.'
     exit 0 ;;
   '')
     (( $# == 0 && EUID != 0 )) || fail 'Run as your usual Pi user, without sudo in front.'
@@ -25,6 +25,8 @@ case "${1:-}" in
     exec sudo -- /bin/bash "$0" --install "$pi" "$node" ;;
   --install) (( EUID == 0 && $# == 3 )) || fail 'Run: bash picogram.sh' ;;
   --manage) [[ $0 == "$manager" && $# == 1 && $EUID == 0 ]] || fail 'Run: picogram' ;;
+  --update) [[ $0 == "$manager" && $# == 1 && $EUID == 0 ]] || fail 'Run: picogram update' ;;
+  --download) [[ $0 == "$manager" && $# == 2 && $EUID == 0 ]] || fail 'Run: picogram update' ;;
   *) fail 'Run with --help for usage.' ;;
 esac
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -44,7 +46,9 @@ if [[ $1 == --install ]]; then
 fi
 
 [[ -r /sys/fs/cgroup/cgroup.controllers && -d /run/systemd/system ]] || fail 'A systemd host with unified cgroup v2 is required.'
-{ exec 3<>/dev/tty; } 2>/dev/null || fail 'Run in a terminal (use ssh -t for a remote command).'
+terminal() {
+  { exec 3<>/dev/tty; } 2>/dev/null || fail 'Run in a terminal (use ssh -t for a remote command).'
+}
 account=${SUDO_USER:-}
 simple_path='^/[A-Za-z0-9_./+-]+$'
 simple_name='^[A-Za-z0-9_.][A-Za-z0-9_.-]*$'
@@ -55,6 +59,34 @@ service=picogram.service
 installed_user=$(systemctl show -p User --value "$service" 2>/dev/null || true)
 [[ -z $installed_user || $installed_user == "$account" ]] || fail "Run as $installed_user, the current Picogram user."
 config=/etc/picogram
+
+# The agent holds the queue lock until its Telegram reply is delivered. Hand
+# installation to systemd outside Pi's cgroup rather than waiting or using &.
+if [[ $1 == --update || $1 == --download ]]; then
+  [[ $installed_user == "$account" && -s $config/allowed-users && -s $config/telegram-token ]] || fail 'Complete setup in a terminal first.'
+  releases=https://github.com/farzher/picogram/releases
+  tag_re='^v[0-9]+\.[0-9]+\.[0-9]+$'
+  if [[ $1 == --update ]]; then
+    url=$(curl -qfsS --max-time 15 -o /dev/null -w '%{redirect_url}' "$releases/latest") || fail 'Could not check GitHub releases.'
+    tag=${url#"$releases/tag/"}
+    [[ $tag =~ $tag_re ]] || fail 'Unexpected GitHub release tag.'
+    current='@VERSION@'
+    if [[ $current == v[0-9]* ]] && printf '%s\n' "$tag" "$current" | sort -VC; then
+      printf 'No newer Picogram release (installed %s, latest %s).\n' "$current" "$tag"
+      exit 0
+    fi
+    systemd-run --quiet --collect --unit=picogram-update --setenv="SUDO_USER=$account" \
+      /bin/bash "$manager" --download "$tag" || fail 'Could not queue update. Check systemctl status picogram-update.'
+    printf 'Queued Picogram %s. Restart waits for active replies. Check the running version with /help afterward.\n' "$tag"
+    exit 0
+  fi
+  [[ $2 =~ $tag_re ]] || fail 'Invalid release tag.'
+  stage=$(mktemp -d)
+  trap 'rm -rf -- "$stage"' EXIT
+  curl -qfsSL --proto '=https' --retry 2 --max-time 120 "$releases/download/$2/picogram.sh" -o "$stage/update"
+  /bin/bash "$stage/update" --install '@UPDATE_PI@' '@UPDATE_NODE@'
+  exit 0
+fi
 
 write_config() {
   local tmp
@@ -131,6 +163,7 @@ restart() {
 }
 
 if [[ $1 == --manage ]]; then
+  terminal
   while :; do
     state=$(systemctl is-active "$service" || true)
     ids=$(<"$config/allowed-users")
@@ -174,9 +207,11 @@ systemd-analyze verify "$stage/$service" || fail 'Service validation failed. Pic
 
 printf 'Picogram · setup for %s (Pi %s)\n' "$account" "$version"
 if [[ ! -s $config/allowed-users || ! -s $config/telegram-token ]]; then
+  terminal
   telegram_settings
 fi
-head -n "$((payload - 2))" -- "$0" > "$stage/setup"
+# Preserve absolute paths, including Pi/Node installed outside the service PATH.
+head -n "$((payload - 2))" -- "$0" | sed -e "s#@UPDATE_PI@#$pi#g" -e "s#@UPDATE_NODE@#$node#g" > "$stage/setup"
 
 # Keep the normal worker between jobs until the installer exits.
 queue=/var/lib/picogram/state/queue

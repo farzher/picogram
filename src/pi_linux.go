@@ -98,6 +98,7 @@ type rpc struct {
 
 const telegramReplyGuide = "You're replying through Telegram. Use ordinary Markdown, not HTML or Telegram tags. Keep replies mobile-friendly. " +
 	"Users may send messages while you work. Track outstanding requests, corrections and cancellations.\n" +
+	"Only when asked to update Picogram itself, run `picogram update` in the foreground. Report the result without waiting for installation; restart waits for your reply. If sudo requires a password, ask the owner to update from a terminal.\n" +
 	"Use your SOUL.md voice naturally in activity labels, progress updates and titles. Be specific, never force humor or reveal secrets. " +
 	"For multi-step tasks, before the first tool call and whenever the goal changes, write a standalone line of ordinary assistant text such as [[activity: Mapping server routes]]. " +
 	"Name the broader goal in 2–5 words, not the next action. Skip stages for single checks. Call the tool in the same turn. " +
