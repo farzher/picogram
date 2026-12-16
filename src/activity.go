@@ -352,6 +352,15 @@ func (a activityPreview) draftMarkup(rich, sparkle bool) string {
 
 func (e activityEvent) line() activityPreview {
 	s := e.step
+	if e.kind == progressParagraph || e.kind == summaryReceived || e.kind == headingReceived {
+		var out strings.Builder
+		inlineHTML(&out, s.label, 0)
+		markup := out.String()
+		if e.kind == headingReceived {
+			markup = "<b>" + markup + "</b>"
+		}
+		return activityPreview{plain: s.label, html: markup}
+	}
 	label, markup := s.label, html.EscapeString(s.label)
 	if s.code != "" {
 		sep := " "
@@ -360,12 +369,6 @@ func (e activityEvent) line() activityPreview {
 		}
 		label += sep + s.code
 		markup += sep + "<code>" + html.EscapeString(s.code) + "</code>"
-	}
-	if e.kind == progressParagraph || e.kind == summaryReceived {
-		return activityPreview{plain: label, html: markup}
-	}
-	if e.kind == headingReceived {
-		return activityPreview{plain: label, html: "<b>" + markup + "</b>"}
 	}
 	return activityPreview{plain: "• " + label, html: "• " + markup, rich: strings.ReplaceAll(markup, "\n", "<br>")}
 }
