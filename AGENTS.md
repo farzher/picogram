@@ -10,4 +10,3 @@
 - Pi can still be working after `agent_end`. Wait for `agent_settled` unless Pi returns `handled`.
 - Never replay interrupted jobs: tools may already have changed state. Retry delivery without rerunning Pi.
 - Stop the daemon if Pi’s cgroup cleanup fails. The cgroup is not a sandbox.
-- Never log the Telegram token or pass it to Pi.
