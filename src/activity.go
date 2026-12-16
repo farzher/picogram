@@ -78,6 +78,7 @@ type activityLog struct {
 	pages             int
 	pageErr           error
 	cached            activityPreview
+	cachedLines       int
 }
 
 // The caller holds mu while updating the activity and answer boundary together.
@@ -87,6 +88,15 @@ func (a *activityLog) apply(event activityEvent) {
 	case contextUpdated:
 		a.contextLabel = event.usage.suffix()
 		return
+	case working, preparingTool:
+		// Keep the current heading while Pi finishes thinking and builds a call.
+		if a.phase == headingReceived {
+			return
+		}
+	case turnStarted:
+		if a.phase == toolFinished {
+			return // The new turn starts by processing the tool results.
+		}
 	case compacting:
 		a.contextLabel = ""
 	case steerAccepted:
@@ -113,12 +123,15 @@ func (a *activityLog) apply(event activityEvent) {
 		}
 		a.running = slices.Delete(a.running, i, i+1)
 		if len(a.running) == 0 && a.phase == toolStarted {
-			a.phase = working
+			a.phase = toolFinished
 		}
 		return
 	case headingReceived:
-		// Completed message blocks can supply a heading after text has begun.
+		// Late headings belong in the log, not over an answer already streaming.
 		a.append(event)
+		if a.phase != answering && a.pageErr == nil {
+			a.phase = headingReceived
+		}
 		return
 	case gettingFiles:
 		event.step.label = "Getting files"
@@ -157,12 +170,17 @@ func (a *activityLog) append(event activityEvent) {
 	}
 	a.lines = append(a.lines, line)
 	a.units += units
-	a.cached = activityPreview{}
+	a.cachedLines = -1
 }
 
 func (a *activityLog) feed() activityPreview {
-	if a.cached.plain == "" {
-		a.cached = activityFeed(a.lines)
+	return a.feedLines(len(a.lines))
+}
+
+func (a *activityLog) feedLines(n int) activityPreview {
+	if a.cachedLines != n {
+		a.cached = activityFeed(a.lines[:n])
+		a.cachedLines = n
 	}
 	return a.cached
 }
@@ -210,17 +228,23 @@ func (a *activityLog) completed(failureTitle string) activityPreview {
 // Called with mu held so the feed and streamed text share one snapshot.
 func (a *activityLog) live(now time.Time) activityPreview {
 	ack := now.Before(a.acknowledgedUntil)
-	view := a.feed()
-	label := "Working"
+	n := len(a.lines)
+	label := "Thinking"
 	switch a.phase {
 	case starting:
 		label = "Getting ready"
 	case gettingFiles:
 		label = "Getting files"
-	case thinkingPhase:
-		label = "Thinking"
-	case preparingTool:
-		label = "Preparing tool"
+	case headingReceived:
+		// Promote the newest heading without repeating it in the live log.
+		if !ack && len(a.running) == 0 && n > 0 {
+			n--
+			label = textPreview(a.lines[n].plain, 40, false)
+		}
+	case toolFinished:
+		label = "Reviewing results"
+	case answering:
+		label = "Writing response"
 	case creatingSession:
 		label = "Creating session"
 	case openingSession:
@@ -244,6 +268,7 @@ func (a *activityLog) live(now time.Time) activityPreview {
 	if d >= time.Second {
 		label += "\u2002" + elapsed(d)
 	}
+	view := a.feedLines(n)
 	view.header = label + a.contextLabel
 	return view
 }

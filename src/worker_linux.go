@@ -72,7 +72,7 @@ func (o *output) status(event activityEvent) {
 	case turnStarted:
 		a.title = ""
 		o.advance()
-		a.apply(activityEvent{kind: working})
+		a.apply(event)
 	case progressParagraph:
 		// Never move a completed reply or a page/edit already in flight.
 		if o.answerStarted && !o.complete && !o.answerFixed {
