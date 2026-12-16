@@ -349,6 +349,9 @@ func (t *telegram) draft(ctx context.Context, chat, id int64, text string, activ
 		var e error
 		if live {
 			tail := telegramRichHTML(text)
+			if tail != "" {
+				tail = "<hr/>" + tail
+			}
 			e = tryActivitySparkle(&t.noRichSparkle, func(sparkle bool) error {
 				return send(activity.draftMarkup(true, sparkle) + tail)
 			})

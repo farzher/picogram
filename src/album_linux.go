@@ -59,7 +59,7 @@ func (g *gateway) collectAlbum(ctx context.Context, dir string, head *job) error
 			timer := time.NewTimer(wait)
 			select {
 			case <-ctx.Done():
-			case <-g.wake[0]:
+			case <-g.wake:
 			case <-timer.C:
 			}
 			timer.Stop()

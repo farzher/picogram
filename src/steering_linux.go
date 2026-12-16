@@ -43,7 +43,7 @@ func (g *gateway) steer(ctx context.Context, p *rpc, target string, responses <-
 			after = high
 			select {
 			case <-ctx.Done():
-			case <-g.wake[0]:
+			case <-g.wake:
 			}
 			continue
 		}
@@ -101,8 +101,9 @@ func (g *gateway) nextSteer(target, after string) (dir, text, high string, err e
 		if readErr != nil || len(n) != len(high) || n <= after || n > high || (best != "" && n >= best) {
 			return
 		}
-		var j job
-		if readErr = load(filepath.Join(q, n, "job.json"), &j); readErr == nil && j.Steer == target {
+		j, e := g.queuedJob(filepath.Join(q, n))
+		readErr = e
+		if j != nil && j.Steer == target && g.users[j.Message.From.ID] == g {
 			best, text = n, j.Message.Text
 		}
 	})

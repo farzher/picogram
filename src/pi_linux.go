@@ -30,20 +30,25 @@ func (g *gateway) prepareCage() error {
 			continue
 		}
 		g.cage = filepath.Join("/sys/fs/cgroup", path, "picogram-task")
-		if _, e = os.Stat(g.cage); e == nil {
-			return g.cleanCage()
-		} else if !errors.Is(e, os.ErrNotExist) {
+		if e = os.Mkdir(g.cage, 0700); e != nil && !errors.Is(e, os.ErrExist) {
 			return e
 		}
-		if e = os.Mkdir(g.cage, 0700); e != nil {
+		// Kill any previous daemon's entire subtree before opening user lanes.
+		if e = g.emptyCage(); e != nil {
 			return e
 		}
-		f, e := os.OpenFile(filepath.Join(g.cage, "cgroup.kill"), os.O_WRONLY, 0)
+		entries, e := os.ReadDir(g.cage)
 		if e != nil {
 			return e
 		}
-		f.Close()
-		return os.Remove(g.cage)
+		for _, entry := range entries {
+			if entry.IsDir() {
+				if e = os.Remove(filepath.Join(g.cage, entry.Name())); e != nil {
+					return e
+				}
+			}
+		}
+		return nil
 	}
 	return errors.New("not in a delegated cgroup v2 service")
 }
@@ -53,6 +58,13 @@ func (g *gateway) killCage() error {
 }
 
 func (g *gateway) cleanCage() error {
+	if e := g.emptyCage(); e != nil {
+		return e
+	}
+	return os.Remove(g.cage)
+}
+
+func (g *gateway) emptyCage() error {
 	if e := g.killCage(); e != nil {
 		return e
 	}
@@ -63,7 +75,7 @@ func (g *gateway) cleanCage() error {
 			return e
 		}
 		if bytes.HasPrefix(b, []byte("populated 0\n")) {
-			return os.Remove(g.cage)
+			return nil
 		}
 		if time.Now().After(deadline) {
 			return errors.New("Pi cgroup still populated after SIGKILL")
@@ -87,7 +99,10 @@ type rpc struct {
 const telegramReplyGuide = "You're replying through Telegram. Use ordinary Markdown, not HTML or Telegram tags. Keep replies mobile-friendly and lead with the answer. " +
 	"Users may send messages while you work. Track outstanding requests, corrections and cancellations.\n" +
 	"Use short bold headings for thinking summaries. Start every Bash call with a standalone # comment describing its goal in 3–6 words. " +
-	"This activity label is user-visible; never include secrets. Keep progress updates out of final replies."
+	"This activity label is user-visible; never include secrets. Keep progress updates out of final replies.\n" +
+	"After substantive work, start the final reply with a separate metadata line: [[activity: Fixed duplicate notifications]] followed by a newline and the actual reply. " +
+	"Replace the example with a 2–5 word past-tense title in the user's language summarizing the whole task, including any steering. " +
+	"Name the concrete outcome, not the tools or file counts. No secrets, markup, punctuation or unverified claims. Skip the line for casual replies."
 
 func (g *gateway) startPi(sessionDir, id string) (*rpc, error) {
 	// Resolve against Picogram's own working directory, not Pi's project.
@@ -239,14 +254,23 @@ func (g *gateway) alone(p *rpc) bool {
 func (g *gateway) parkPi(p *rpc) {
 	idle := make(chan *rpc)
 	g.idle = idle
+	evict := make(chan struct{})
+	g.mu.Lock()
+	if g.evict != nil {
+		close(g.evict)
+	}
+	g.evict = evict
+	g.mu.Unlock()
 	go func() {
 		defer close(idle)
 		select {
 		case idle <- p:
+			return
+		case <-evict:
 		case <-time.After(15 * time.Minute):
-			if _, fatal := g.finishPi(p); fatal != nil {
-				log.Fatal(fatal)
-			}
+		}
+		if _, fatal := g.finishPi(p); fatal != nil {
+			log.Fatal(fatal)
 		}
 	}()
 }
@@ -516,7 +540,7 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 	// End events and the completed message can repeat content that streamed.
 	textWritten := make(map[int]bool)
 	var wroteText, separateText bool
-	writeText := func(text string) error {
+	emit := func(text string) error {
 		if text == "" {
 			return nil
 		}
@@ -526,6 +550,31 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 		}
 		wroteText = true
 		return notify(text)
+	}
+	// Only buffer a possible metadata line, even when split across deltas.
+	// Ordinary replies stream as soon as they diverge from the marker.
+	const marker = "[[activity: "
+	var pending, title string
+	var body bool
+	writeText := func(text string) error {
+		if body {
+			return emit(text)
+		}
+		text = pending + text
+		pending = ""
+		line, rest, newline := strings.Cut(text, "\n")
+		if !newline && len(line) <= 256 && (strings.HasPrefix(marker, line) || strings.HasPrefix(line, marker)) {
+			pending = text
+			return nil
+		}
+		body = true
+		if value, ok := strings.CutPrefix(strings.TrimSpace(line), marker); ok && newline && len(line) <= 256 {
+			if value, ok := strings.CutSuffix(value, "]]"); ok {
+				title = textPreview(value, 36, false)
+				return emit(rest)
+			}
+		}
+		return emit(text)
 	}
 	type thinkingBlock struct {
 		stream thinkingHeading
@@ -653,11 +702,15 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 				}
 				// turn_end and agent_end repeat content and can precede more work.
 				// Only message_end classifies this assistant message.
+				if e = emit(pending); e != nil {
+					return result{}, e
+				}
 				if tools {
 					phase(progressParagraph)
 				} else if r.StopReason == "stop" {
-					phase(answerComplete)
+					status(activityEvent{kind: answerComplete, step: activityStep{label: title}})
 				}
+				pending, title, body = "", "", false
 				clear(thinking)
 				clear(textWritten)
 				// Steering can produce another assistant message in the same run.
@@ -681,7 +734,7 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 		if ack && settled {
 			switch {
 			case aborted:
-				return result{Notice: "Pi stopped.", Failed: true}, nil
+				return result{Notice: "Pi stopped.", Failed: true, failureTitle: "Stopped"}, nil
 			case providerFailed:
 				return result{Notice: "Pi's model request failed. Check provider availability and credentials.", Failed: true}, nil
 			case extensionFailed:

@@ -22,19 +22,27 @@ import (
 var version = "dev"
 var tokenPattern = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9_-]+$`)
 
+type shared struct {
+	root, cwd, pi string
+	timeout       time.Duration
+	users         map[int64]*gateway
+	tg            *telegram
+	mu            sync.Mutex
+	cursor        cursor
+	evict         chan struct{} // Only the most recently parked Pi stays warm.
+}
+
+// Each allowed user has a serial task worker. The poller and control lane
+// share the same durable queue and cursor but never own a Pi process.
 type gateway struct {
-	root, cwd, pi, cage string
-	timeout             time.Duration
-	users               map[int64]bool
-	tg                  *telegram
-	mu                  sync.Mutex
-	cursor              cursor
-	wake                [2]chan struct{}
-	activeUser          int64
-	activeSeq           string
-	activePrompt        bool // Text can steer throughout a prompt, including while streaming.
-	stop                context.CancelFunc
-	idle                <-chan *rpc // Owned by the serial task worker.
+	*shared
+	cage         string
+	fallback     bool // Also retire queued jobs from revoked users.
+	wake         chan struct{}
+	activeSeq    string
+	activePrompt bool // Text can steer throughout a prompt, including while streaming.
+	stop         context.CancelFunc
+	idle         <-chan *rpc // Owned by the serial task worker.
 }
 
 func main() {
@@ -56,7 +64,7 @@ func main() {
 
 func run() error {
 	syscall.Umask(0077)
-	var g gateway
+	g := &gateway{shared: &shared{}}
 	var tokenFile, allowed, allowedFile string
 	flag.StringVar(&g.root, "state", "./state", "private persistent state directory")
 	flag.StringVar(&g.cwd, "cwd", ".", "Pi working directory")
@@ -79,13 +87,15 @@ func run() error {
 		}
 		allowed = strings.TrimSpace(string(b))
 	}
-	g.users = make(map[int64]bool)
+	g.users = make(map[int64]*gateway)
 	for _, s := range strings.Split(allowed, ",") {
 		id, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
 		if err != nil || id <= 0 {
 			return errors.New("allowlist must contain positive Telegram user IDs")
 		}
-		g.users[id] = true
+		if g.users[id] == nil {
+			g.users[id] = &gateway{shared: g.shared, fallback: len(g.users) == 0}
+		}
 	}
 	f, err := os.Open(tokenFile)
 	if err != nil {
@@ -132,8 +142,7 @@ func run() error {
 	if err = optional(g.path("cursor.json"), &g.cursor); err != nil {
 		return err
 	}
-	for i := range g.wake {
-		g.wake[i] = make(chan struct{}, 1)
+	for i := range 2 {
 		if err = os.RemoveAll(filepath.Join(g.queue(i), ".trash")); err != nil {
 			return err
 		}
@@ -146,22 +155,28 @@ func run() error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer cancel()
-	errs := make(chan error, 1+len(g.wake))
-	go func() { errs <- g.poll(ctx) }()
-	for lane := range g.wake {
-		go func() { errs <- g.worker(ctx, lane) }()
+	errs := make(chan error, 2+len(g.users))
+	g.wake = make(chan struct{}, 1)
+	for id, user := range g.users {
+		user.cage = filepath.Join(g.cage, strconv.FormatInt(id, 10))
+		user.wake = make(chan struct{}, 1)
+		go func() { errs <- user.worker(ctx, 0) }()
 	}
+	go func() { errs <- g.worker(ctx, 1) }()
+	go func() { errs <- g.poll(ctx) }()
 	log.Print("ready")
-	// Stop on the first exit, then wait for both workers and the poller.
+	// Stop on the first exit, then join all workers and the poller.
 	err = <-errs
 	cancel()
-	for range g.wake {
+	for range 1 + len(g.users) {
 		if e := <-errs; err == nil || errors.Is(err, context.Canceled) {
 			err = e
 		}
 	}
-	if _, e := g.takePi("", ""); e != nil {
-		return e
+	for _, user := range g.users {
+		if _, e := user.takePi("", ""); e != nil {
+			return e
+		}
 	}
 	if errors.Is(err, context.Canceled) {
 		return nil

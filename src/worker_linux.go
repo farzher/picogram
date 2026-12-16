@@ -21,7 +21,6 @@ import (
 const pageBytes = 3800
 const maxOutput = 256 << 10
 const (
-	draftInterval = 250 * time.Millisecond
 	activityRetry = time.Second      // Back off only after a failed progress update.
 	draftRefresh  = 20 * time.Second // Draft previews expire after 30 seconds.
 	editInterval  = 1250 * time.Millisecond
@@ -30,6 +29,24 @@ const (
 type draftView struct {
 	text     string
 	activity activityPreview
+}
+
+// Keep short answers responsive without repeatedly redrawing long drafts.
+func draftInterval(text string) time.Duration {
+	switch n := utf8.RuneCountInString(text); {
+	case n == 0:
+		return 250 * time.Millisecond // Activity only.
+	case n < 100:
+		return 150 * time.Millisecond
+	case n < 500:
+		return 200 * time.Millisecond
+	case n < 1500:
+		return 250 * time.Millisecond
+	case n < 3000:
+		return 350 * time.Millisecond
+	default:
+		return 450 * time.Millisecond
+	}
 }
 
 type output struct {
@@ -50,8 +67,10 @@ func (o *output) status(event activityEvent) {
 	a.mu.Lock()
 	switch event.kind {
 	case answerComplete:
+		a.title = event.step.label
 		o.complete = o.answerStarted
 	case turnStarted:
+		a.title = ""
 		o.advance()
 		a.apply(activityEvent{kind: working})
 	case progressParagraph:
@@ -154,7 +173,7 @@ func (g *gateway) worker(ctx context.Context, lane int) error {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-g.wake[lane]:
+			case <-g.wake:
 			case <-release:
 				release = nil
 				debug.FreeOSMemory()
@@ -164,7 +183,7 @@ func (g *gateway) worker(ctx context.Context, lane int) error {
 		if e = g.handle(ctx, lane, dir); errors.Is(e, controlRetry) {
 			select {
 			case <-ctx.Done():
-			case <-g.wake[lane]:
+			case <-g.wake:
 			case <-time.After(backoff):
 			}
 			backoff = min(30*time.Second, backoff*2)
@@ -184,11 +203,12 @@ func (g *gateway) worker(ctx context.Context, lane int) error {
 func (g *gateway) stopActive(user int64, seq string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.stop == nil || g.activeUser != user || g.activeSeq >= seq {
+	w := g.users[user]
+	if w == nil || w.stop == nil || w.activeSeq >= seq {
 		return false
 	}
-	g.stop()
-	g.activePrompt = false
+	w.stop()
+	w.activePrompt = false
 	return true
 }
 
@@ -230,15 +250,16 @@ func (g *gateway) execute(task context.Context, dir string, j job, o *output) (r
 	g.mu.Lock()
 	taskErr := task.Err()
 	g.stop()
-	g.activeUser, g.activeSeq, g.activePrompt, g.stop = 0, "", false, nil
+	g.activeSeq, g.activePrompt, g.stop = "", false, nil
 	g.mu.Unlock()
 	var disk diskError
 	if errors.As(e, &disk) {
 		return r, e
 	}
 	if taskErr != nil {
-		r = result{Notice: "Pi task stopped. Check the session before resubmitting; tools may already have run.", Failed: true}
+		r = result{Notice: "Pi task stopped. Check the session before resubmitting; tools may already have run.", Failed: true, failureTitle: "Stopped"}
 		if taskErr == context.DeadlineExceeded {
+			r.failureTitle = "Timed out"
 			r.Notice = "Pi task timed out. Check the session before resubmitting; tools may already have run."
 		}
 	} else if e != nil {
@@ -254,7 +275,10 @@ func (g *gateway) execute(task context.Context, dir string, j job, o *output) (r
 		return r, diskError{o.activity.pageErr}
 	}
 	r.ActivityPages = o.activity.pages
-	activity := o.activity.completed()
+	if r.Failed && r.failureTitle == "" {
+		r.failureTitle = "Failed"
+	}
+	activity := o.activity.completed(r.failureTitle)
 	r.AnswerOffset, r.Answers = o.answerOffset, o.answers
 	r.ActivityText, r.ActivityHTML = activity.plain, activity.html
 	r.ActivityRich, r.ActivitySummary = activity.rich, activity.summary
@@ -269,7 +293,7 @@ func (g *gateway) handle(ctx context.Context, lane int, dir string) error {
 	if e := load(filepath.Join(dir, "job.json"), &j); e != nil {
 		return e
 	}
-	if !g.users[j.Message.From.ID] {
+	if g.users[j.Message.From.ID] == nil {
 		log.Printf("job %s: revoked user; retained without delivery", filepath.Base(dir))
 		return g.retire(dir, lane, true)
 	}
@@ -341,7 +365,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 	}
 	defer queue.Close()
 	for {
-		e = syscall.Flock(int(queue.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		e = syscall.Flock(int(queue.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
 		if !errors.Is(e, syscall.EWOULDBLOCK) {
 			break
 		}
@@ -384,7 +408,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 		var cancel context.CancelFunc
 		task, cancel = context.WithTimeout(ctx, g.timeout)
 		g.mu.Lock()
-		g.activeUser, g.activeSeq, g.stop = j.Message.From.ID, filepath.Base(dir), cancel
+		g.activeSeq, g.stop = filepath.Base(dir), cancel
 		g.activePrompt = prompt
 		g.mu.Unlock()
 
@@ -606,7 +630,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 					stopTyping()
 					preview = view
 					sentAt := time.Now()
-					*nextDraft = sentAt.Add(draftInterval)
+					*nextDraft = sentAt.Add(draftInterval(view.text))
 					refreshAt = sentAt.Add(draftRefresh)
 					if view.activity.header != "" {
 						// Tick on elapsed seconds, independent of Pi events and send latency.

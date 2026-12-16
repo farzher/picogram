@@ -36,14 +36,18 @@ const (
 )
 
 type activityEvent struct {
-	kind   activityKind
-	step   activityStep
-	callID string
-	usage  contextUsage
+	kind    activityKind
+	step    activityStep
+	callID  string
+	usage   contextUsage
+	path    string
+	change  bool
+	success bool
 }
 
 type runningTool struct {
-	id, label string
+	id, label, path string
+	change          bool
 }
 
 func (e activityEvent) toolLabel() string {
@@ -65,7 +69,9 @@ type activityLog struct {
 	acknowledgedUntil time.Time
 	phase             activityKind
 	contextLabel      string
+	title             string
 	running           []runningTool
+	files             map[string]bool // Successful file operations; true for edits or writes.
 	lines             []activityPreview
 	units             int
 	dir               string
@@ -87,7 +93,7 @@ func (a *activityLog) apply(event activityEvent) {
 		a.acknowledgedUntil = now.Add(3 * time.Second)
 		return
 	case toolStarted:
-		a.running = append(a.running, runningTool{event.callID, event.toolLabel()})
+		a.running = append(a.running, runningTool{event.callID, event.toolLabel(), event.path, event.change})
 		a.append(event)
 	case toolFinished:
 		// Parallel calls can finish in any order. Never pop the latest one
@@ -98,6 +104,12 @@ func (a *activityLog) apply(event activityEvent) {
 		}
 		if i < 0 {
 			return
+		}
+		if t := a.running[i]; event.success && t.path != "" {
+			if a.files == nil {
+				a.files = make(map[string]bool)
+			}
+			a.files[t.path] = t.change || a.files[t.path]
 		}
 		a.running = slices.Delete(a.running, i, i+1)
 		if len(a.running) == 0 && a.phase == toolStarted {
@@ -164,12 +176,33 @@ func elapsed(d time.Duration) string {
 }
 
 // Collapse the activity summary once the task settles.
-func (a *activityLog) completed() activityPreview {
+func (a *activityLog) completed(failureTitle string) activityPreview {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	view := a.feed()
 	if view.plain != "" {
-		view.summary = "Worked for " + elapsed(time.Since(a.started)) + a.contextLabel
+		title := a.title
+		if failureTitle != "" {
+			title = failureTitle
+		} else if title == "" && len(a.files) > 0 {
+			edited := 0
+			for _, changed := range a.files {
+				if changed {
+					edited++
+				}
+			}
+			verb, n := "Read ", len(a.files)
+			if edited > 0 {
+				verb, n = "Edited ", edited
+			}
+			title = verb + strconv.Itoa(n) + " file"
+			if n != 1 {
+				title += "s"
+			}
+		} else if title == "" {
+			title = "Done"
+		}
+		view.summary = title + " · " + elapsed(time.Since(a.started)) + a.contextLabel
 	}
 	return view
 }
@@ -199,7 +232,7 @@ func (a *activityLog) live(now time.Time) activityPreview {
 	}
 	d := now.Sub(a.started)
 	if ack {
-		label = "✓ Instruction received"
+		label = "👀 Instruction received"
 	} else if len(a.running) > 0 {
 		// The longest-running call may have started on a previous page.
 		t := a.running[0]

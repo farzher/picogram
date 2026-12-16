@@ -1,7 +1,7 @@
 # Picogram
 
 - Prefer less code, fewer files, and no new dependencies.
-- Minimize RAM use on slow servers. Run at most one Pi process, only on demand.
+- Minimize RAM use on slow servers. Run on demand.
 - No tests, benchmarks, fixtures, harnesses, or CI.
 - Verify builds with `build.bat` on Windows or `bash build.sh` elsewhere. Never install or start the service for verification.
 

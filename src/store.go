@@ -34,6 +34,7 @@ type result struct {
 	AnswerOffset    int64         `json:",omitempty"` // Start of the latest answer in reply.txt.
 	Answers         []answerRange `json:",omitempty"` // Earlier completed replies, excluding progress.
 	Failed, Files   bool
+	failureTitle    string   // Folded into ActivitySummary before saving.
 	Steered         bool     `json:",omitempty"`
 	Keyboard        keyboard `json:",omitempty"`
 	HTML            bool     `json:",omitempty"` // Gateway-authored notices only.
@@ -117,7 +118,7 @@ func seqName(n int64) string { return fmt.Sprintf("%020d", n) }
 // A renamed job is durable before the cursor can acknowledge its update.
 // On boot, finish a transaction cut between the job rename and cursor write.
 func (g *gateway) recoverReceipt() error {
-	for i := range g.wake {
+	for i := range 2 {
 		var j job
 		d := filepath.Join(g.queue(i), seqName(g.cursor.Seq+1))
 		if e := load(filepath.Join(d, "job.json"), &j); errors.Is(e, os.ErrNotExist) {
@@ -166,19 +167,19 @@ func recoverResult(dir string) (result, bool, error) {
 }
 
 func (g *gateway) authorized(m *message) bool {
-	return m != nil && m.Chat.Type == "private" && m.Chat.ID == m.From.ID && g.users[m.From.ID]
+	return m != nil && m.Chat.Type == "private" && m.Chat.ID == m.From.ID && g.users[m.From.ID] != nil
 }
 
 func (g *gateway) receipt(u update) error {
 	// Only the poller writes the cursor after startup.
 	c := cursor{g.cursor.Seq, u.ID, time.Now()}
-	lane := -1
+	worker, lane := g, -1
 	if m := u.Message; g.authorized(m) {
-		lane = 0
+		worker, lane = g.users[m.From.ID], 0
 		cmd, _ := command(m.Text)
 		switch cmd {
 		case "/stop", "/status", "/start", "/help":
-			lane = 1
+			worker, lane = g, 1
 		}
 		c.Seq++
 		q := g.queue(lane)
@@ -192,8 +193,8 @@ func (g *gateway) receipt(u update) error {
 			j.Stopped = g.stopActive(m.From.ID, seqName(c.Seq))
 		} else if cmd == "" && strings.TrimSpace(m.Text) != "" && m.Group == "" && m.inputFile().ID == "" {
 			g.mu.Lock()
-			if g.activeUser == m.From.ID && g.activePrompt {
-				j.Steer = g.activeSeq
+			if worker.activePrompt {
+				j.Steer = worker.activeSeq
 			}
 			g.mu.Unlock()
 		}
@@ -215,7 +216,7 @@ func (g *gateway) receipt(u update) error {
 	g.mu.Unlock()
 	if lane >= 0 {
 		select {
-		case g.wake[lane] <- struct{}{}:
+		case worker.wake <- struct{}{}:
 		default:
 		}
 	}
@@ -247,18 +248,44 @@ func scanOpenNames(f *os.File, visit func(string)) error {
 	}
 }
 
+// A different worker can retire its job between readdir and open. A
+// missing receipt in a directory that still exists is a real error.
+func (g *gateway) queuedJob(dir string) (*job, error) {
+	var j job
+	if err := load(filepath.Join(dir, "job.json"), &j); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			if _, e := os.Stat(dir); errors.Is(e, os.ErrNotExist) {
+				return nil, nil
+			}
+		}
+		return nil, err
+	}
+	owner := g.users[j.Message.From.ID]
+	if owner == g || (owner == nil && g.fallback) {
+		return &j, nil
+	}
+	return nil, nil
+}
+
 func (g *gateway) nextAfter(lane int, after string) (string, error) {
 	g.mu.Lock()
 	high := g.cursor.Seq
 	g.mu.Unlock()
 	best, pending := "", ""
 	q := g.queue(lane)
+	var readErr error
 	e := scanNames(q, func(n string) {
-		if len(n) != 20 || n <= after {
+		if readErr != nil || len(n) != 20 || n <= after {
 			return
 		}
 		if id, err := strconv.ParseInt(n, 10, 64); err == nil && id > 0 && id <= high {
 			if best == "" || n < best {
+				if lane == 0 && len(g.users) > 1 {
+					if j, err := g.queuedJob(filepath.Join(q, n)); j == nil {
+						readErr = err
+						return
+					}
+				}
 				best = n
 			}
 			if lane == 1 && (pending == "" || n < pending) {
@@ -268,6 +295,9 @@ func (g *gateway) nextAfter(lane int, after string) (string, error) {
 			}
 		}
 	})
+	if readErr != nil {
+		return "", readErr
+	}
 	if pending != "" {
 		best = pending
 	}
@@ -279,18 +309,18 @@ func (g *gateway) nextAfter(lane int, after string) (string, error) {
 
 func (g *gateway) retire(dir string, lane int, failed bool) error {
 	parent := g.queue(lane)
-	dst := filepath.Join(parent, ".trash")
+	dst := filepath.Join(parent, ".trash", filepath.Base(dir))
 	if failed {
 		dst = filepath.Join(g.path("failed"), filepath.Base(dir))
+	} else if e := mkdir(filepath.Dir(dst)); e != nil {
+		return e
 	}
 	if e := os.Rename(dir, dst); e != nil {
 		return e
 	}
 	// Both directories must be synced for a cross-directory move.
-	if failed {
-		if e := syncDir(g.path("failed")); e != nil {
-			return e
-		}
+	if e := syncDir(filepath.Dir(dst)); e != nil {
+		return e
 	}
 	if e := syncDir(parent); e != nil {
 		return e

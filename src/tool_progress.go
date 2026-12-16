@@ -33,6 +33,11 @@ fields:
 		case "toolCallId":
 			_ = d.Decode(&event.callID)
 			if kind == toolFinished {
+				// Large results may be truncated. Only count explicit successes.
+				var end struct {
+					IsError *bool `json:"isError"`
+				}
+				event.success = json.Unmarshal(prefix, &end) == nil && end.IsError != nil && !*end.IsError
 				return event
 			}
 		case "toolName":
@@ -48,6 +53,15 @@ fields:
 	}
 	if kind == toolStarted {
 		event.step = toolProgressStep(name, args)
+		if args.path != "" {
+			switch strings.ToLower(name) {
+			case "edit", "write":
+				event.change = true
+				event.path = filepath.Clean(args.path)
+			case "read":
+				event.path = filepath.Clean(args.path)
+			}
+		}
 	}
 	return event
 }
