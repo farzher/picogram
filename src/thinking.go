@@ -1,15 +1,75 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
-// Forward short headings from Pi's thinking stream, not its paragraphs. A
-// short standalone line can also be a heading when the provider omits Markdown.
+// Pi stores public summaries differently for Responses and Chat Completions.
+// Only accept explicitly labeled summaries; never display replay data itself.
+func summaryParts(signature string) (parts []string) {
+	signature = strings.TrimSpace(signature)
+	switch {
+	case strings.HasPrefix(signature, "{"):
+		var item struct {
+			Type    string
+			Summary []struct{ Type, Text string }
+		}
+		if json.Unmarshal([]byte(signature), &item) == nil && item.Type == "reasoning" {
+			for _, part := range item.Summary {
+				if part.Type == "summary_text" && strings.TrimSpace(part.Text) != "" {
+					parts = append(parts, part.Text)
+				}
+			}
+		}
+	case strings.HasPrefix(signature, "["):
+		var details []struct{ Type, Summary string }
+		if json.Unmarshal([]byte(signature), &details) == nil {
+			for _, part := range details {
+				if part.Type == "reasoning.summary" && strings.TrimSpace(part.Summary) != "" {
+					parts = append(parts, part.Summary)
+				}
+			}
+		}
+	}
+	return parts
+}
+
+func showSummary(parts []string, seen map[string]struct{}, status func(activityEvent)) {
+	for _, part := range parts {
+		for raw := range strings.SplitSeq(part, "\n") {
+			line := strings.TrimSpace(raw)
+			// Headings already streamed into this block's activity log.
+			if title, ok := markdownThinkingTitle(line, true); ok {
+				if _, shown := seen[thinkingTitle(title)]; shown {
+					if _, tail, found := strings.Cut(line, title); found {
+						line = strings.TrimLeft(tail, "*_ :\t")
+					}
+				}
+			} else if _, shown := seen[thinkingTitle(line)]; shown {
+				continue
+			}
+			// Split only at Telegram's page boundary, never inside a rune.
+			for len(line) > activityDraftLimit-1 {
+				n := activityDraftLimit - 1 // Leave room for the newline.
+				for !utf8.RuneStart(line[n]) {
+					n--
+				}
+				status(activityEvent{kind: summaryReceived, step: activityStep{label: line[:n]}})
+				line = line[n:]
+			}
+			if line != "" {
+				status(activityEvent{kind: summaryReceived, step: activityStep{label: line}})
+			}
+		}
+	}
+}
+
+// Recognize headings while the summary is still streaming.
 type thinkingHeading struct {
-	line        [192]byte
+	line        [activityDraftLimit - 1]byte
 	n           int
 	overflow    bool
 	inParagraph bool
@@ -25,6 +85,11 @@ func (h *thinkingHeading) add(chunk string, final bool, show func(string)) {
 		h.overflow = h.overflow || copied < len(part)
 		if newline {
 			h.finishLine(show)
+		} else if h.fence == "" && !h.overflow && (strings.Contains(part, "*") || strings.Contains(part, "_")) {
+			// Do not wait for a newline or the end of the block after **title**.
+			if title, ok := markdownBoldTitle(strings.TrimSpace(string(h.line[:h.n])), !h.inParagraph); ok {
+				h.emit(thinkingTitle(title), show)
+			}
 		}
 		chunk = rest
 	}
@@ -129,8 +194,5 @@ func thinkingTitle(line string) string {
 		return ""
 	}
 	line = strings.Join(strings.Fields(line), " ")
-	if utf8.RuneCountInString(line) > 80 {
-		return ""
-	}
 	return line
 }

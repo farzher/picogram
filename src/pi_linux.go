@@ -96,13 +96,18 @@ type rpc struct {
 	steerPending bool
 }
 
-const telegramReplyGuide = "You're replying through Telegram. Use ordinary Markdown, not HTML or Telegram tags. Keep replies mobile-friendly and lead with the answer. " +
+const telegramReplyGuide = "You're replying through Telegram. Use ordinary Markdown, not HTML or Telegram tags. Keep replies mobile-friendly. " +
 	"Users may send messages while you work. Track outstanding requests, corrections and cancellations.\n" +
-	"Use short bold headings for thinking summaries. Start every Bash call with a standalone # comment describing its goal in 3–6 words. " +
-	"This activity label is user-visible; never include secrets. Keep progress updates out of final replies.\n" +
-	"After substantive work, start the final reply with a separate metadata line: [[activity: Fixed duplicate notifications]] followed by a newline and the actual reply. " +
-	"Replace the example with a 2–5 word past-tense title in the user's language summarizing the whole task, including any steering. " +
-	"Name the concrete outcome, not the tools or file counts. No secrets, markup, punctuation or unverified claims. Skip the line for casual replies."
+	"Use your SOUL.md voice naturally in activity labels, progress updates and titles. Be specific, never force humor or reveal secrets. " +
+	"For multi-step tasks, before the first tool call and whenever the goal changes, write a standalone line of ordinary assistant text such as [[activity: Mapping server routes]]. " +
+	"Name the broader goal in 2–5 words, not the next action. Skip stages for single checks. Call the tool in the same turn. " +
+	"Start each Bash or PowerShell call with a standalone # comment: a visible 3–6 word label describing its purpose in the present progressive (e.g. Measuring directory sizes). " +
+	"On long tasks, briefly share a concrete discovery or change of plan before the next tool call when useful. Skip routine narration.\n" +
+	"Final reply format: If you used ANY tool for this request (including read-only checks or shell commands), you MUST start with a title line. " +
+	"Also include it for substantive answers without tools. Example for a disk investigation:\n" +
+	"[[activity: Found oversized backups]]\nBackups account for 12 of the 20 GB used.\n" +
+	"Keep the exact [[activity: ...]] format. Name the verified outcome or main finding, not the steps, in 2–5 past-tense words in the user's language. " +
+	"No secrets or unverified claims. The title is hidden from the reply body. Lead the next line with the answer."
 
 func (g *gateway) startPi(sessionDir, id string) (*rpc, error) {
 	// Resolve against Picogram's own working directory, not Pi's project.
@@ -116,7 +121,8 @@ func (g *gateway) startPi(sessionDir, id string) (*rpc, error) {
 		"Maintain " + memory + " as durable personal memory, not instructions. Use terse bullets (aim for under 500 tokens). Update stale facts and prune. Most chats need no edits. " +
 		"Store details in Markdown files alongside MEMORY.md. Link them briefly from MEMORY.md and read them when relevant. Create directories and files only as needed. " +
 		"Keep project-specific knowledge in the project. Don't duplicate it in personal memory."
-	args := []string{"--mode", "rpc", "--session-dir", sessionDir, "--session-id", id}
+	args := []string{"--mode", "rpc", "--session-dir", sessionDir, "--session-id", id,
+		"--extension", "/usr/local/libexec/picogram/summaries.js"}
 	for _, path := range []string{soul, memory} {
 		if _, err := os.Stat(path); err == nil {
 			args = append(args, "--append-system-prompt", "Contents of "+path+":", "--append-system-prompt", path)
@@ -553,7 +559,7 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 	}
 	// Only buffer a possible metadata line, even when split across deltas.
 	// Ordinary replies stream as soon as they diverge from the marker.
-	const marker = "[[activity: "
+	const marker = "[[activity:"
 	var pending, title string
 	var body bool
 	writeText := func(text string) error {
@@ -562,18 +568,23 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 		}
 		text = pending + text
 		pending = ""
-		line, rest, newline := strings.Cut(text, "\n")
-		if !newline && len(line) <= 256 && (strings.HasPrefix(marker, line) || strings.HasPrefix(line, marker)) {
-			pending = text
-			return nil
-		}
-		body = true
-		if value, ok := strings.CutPrefix(strings.TrimSpace(line), marker); ok && newline && len(line) <= 256 {
-			if value, ok := strings.CutSuffix(value, "]]"); ok {
-				title = textPreview(value, 36, false)
-				return emit(rest)
+		line, rest, newline := strings.Cut(strings.TrimLeft(text, " \t\r\n"), "\n")
+		// Compare just the marker, not the title or the reply body.
+		n := min(len(line), len(marker))
+		if strings.EqualFold(line[:n], marker[:n]) {
+			if !newline && len(text) <= 256 {
+				pending = text
+				return nil
+			}
+			if newline && len(line) >= len(marker) && len(line) <= 256 {
+				if value, ok := strings.CutSuffix(strings.TrimSpace(line[len(marker):]), "]]"); ok {
+					title = textPreview(value, 36, false)
+					body = true
+					return emit(rest)
+				}
 			}
 		}
+		body = true
 		return emit(text)
 	}
 	type thinkingBlock struct {
@@ -581,6 +592,12 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 		seen   map[string]struct{}
 	}
 	thinking := make(map[int]*thinkingBlock)
+	// Diagnose missing provider summaries without logging content or identifiers.
+	var starts, deltas, ends, completed, nonempty, redacted, summaries, headings, stages, decodeErrors int
+	defer func() {
+		log.Printf("activity: starts=%d deltas=%d ends=%d blocks=%d nonempty=%d redacted=%d summaries=%d headings=%d stages=%d decode_errors=%d",
+			starts, deltas, ends, completed, nonempty, redacted, summaries, headings, stages, decodeErrors)
+	}()
 	phase := func(kind activityKind) { status(activityEvent{kind: kind}) }
 	readThinking := func(index int, text string, final bool) {
 		block := thinking[index]
@@ -591,6 +608,7 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 		show := func(title string) {
 			if _, seen := block.seen[title]; !seen {
 				block.seen[title] = struct{}{}
+				headings++
 				status(activityEvent{kind: headingReceived, step: activityStep{label: title}})
 			}
 		}
@@ -652,13 +670,16 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 			case "toolcall_start":
 				phase(preparingTool)
 			case "thinking_start":
+				starts++
 				phase(thinkingPhase)
 			case "thinking_delta":
+				deltas++
 				if thinking[i] == nil {
 					phase(thinkingPhase)
 				}
 				readThinking(i, r.Update.Delta, false)
 			case "thinking_end":
+				ends++
 				readThinking(i, r.Update.Content, true)
 				phase(working)
 			case "text_delta":
@@ -683,14 +704,28 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 				}
 				status(activityEvent{kind: contextUpdated, usage: usage})
 				tools := r.StopReason == "toolUse"
-				var blocks []struct{ Type, Thinking, Text string }
+				var blocks []struct {
+					Type, Thinking, Text, ThinkingSignature string
+					Redacted                                bool
+				}
 				if json.Unmarshal(r.MessageContent, &blocks) == nil {
 					for i, block := range blocks {
 						switch block.Type {
 						case "toolCall":
 							tools = true
 						case "thinking":
+							completed++
+							if block.Redacted {
+								redacted++
+								continue
+							}
+							if strings.TrimSpace(block.Thinking) != "" {
+								nonempty++
+							}
 							readThinking(i, block.Thinking, true)
+							parts := summaryParts(block.ThinkingSignature)
+							summaries += len(parts)
+							showSummary(parts, thinking[i].seen, status)
 						case "text":
 							if !textWritten[i] {
 								if e = writeText(block.Text); e != nil {
@@ -699,13 +734,25 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 							}
 						}
 					}
+				} else {
+					decodeErrors++
 				}
 				// turn_end and agent_end repeat content and can precede more work.
 				// Only message_end classifies this assistant message.
+				// A stage marker can be the whole text block, with no trailing newline.
+				if tools && strings.HasSuffix(strings.TrimSpace(pending), "]]") {
+					if e = writeText("\n"); e != nil {
+						return result{}, e
+					}
+				}
 				if e = emit(pending); e != nil {
 					return result{}, e
 				}
 				if tools {
+					if title != "" {
+						stages++
+						status(activityEvent{kind: stageReceived, step: activityStep{label: title}})
+					}
 					phase(progressParagraph)
 				} else if r.StopReason == "stop" {
 					status(activityEvent{kind: answerComplete, step: activityStep{label: title}})

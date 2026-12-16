@@ -19,6 +19,8 @@ const (
 	working
 	thinkingPhase
 	headingReceived
+	stageReceived
+	summaryReceived
 	progressParagraph
 	preparingTool
 	toolStarted
@@ -48,6 +50,9 @@ type activityEvent struct {
 type runningTool struct {
 	id, label, path string
 	change          bool
+	started         time.Time
+	timer           string
+	page, line      int
 }
 
 func (e activityEvent) toolLabel() string {
@@ -70,6 +75,8 @@ type activityLog struct {
 	phase             activityKind
 	contextLabel      string
 	title             string
+	stage             string // Goal shown until the next tool or provider update.
+	heading           string // Latest short provider heading, retained between tools.
 	running           []runningTool
 	files             map[string]bool // Successful file operations; true for edits or writes.
 	lines             []activityPreview
@@ -93,18 +100,18 @@ func (a *activityLog) apply(event activityEvent) {
 		if a.phase == headingReceived {
 			return
 		}
-	case turnStarted:
-		if a.phase == toolFinished {
-			return // The new turn starts by processing the tool results.
-		}
 	case compacting:
 		a.contextLabel = ""
 	case steerAccepted:
 		a.acknowledgedUntil = now.Add(3 * time.Second)
 		return
 	case toolStarted:
-		a.running = append(a.running, runningTool{event.callID, event.toolLabel(), event.path, event.change})
+		a.stage = ""
 		a.append(event)
+		a.running = append(a.running, runningTool{
+			id: event.callID, label: event.toolLabel(), path: event.path, change: event.change,
+			started: now, page: a.pages, line: len(a.lines) - 1,
+		})
 	case toolFinished:
 		// Parallel calls can finish in any order. Never pop the latest one
 		// just because an earlier call finished.
@@ -115,7 +122,9 @@ func (a *activityLog) apply(event activityEvent) {
 		if i < 0 {
 			return
 		}
-		if t := a.running[i]; event.success && t.path != "" {
+		t := &a.running[i]
+		a.updateTimer(t, now)
+		if event.success && t.path != "" {
 			if a.files == nil {
 				a.files = make(map[string]bool)
 			}
@@ -123,11 +132,21 @@ func (a *activityLog) apply(event activityEvent) {
 		}
 		a.running = slices.Delete(a.running, i, i+1)
 		if len(a.running) == 0 && a.phase == toolStarted {
-			a.phase = toolFinished
+			a.phase = thinkingPhase
 		}
 		return
-	case headingReceived:
-		// Late headings belong in the log, not over an answer already streaming.
+	case stageReceived:
+		// Stage names are live context, not another entry above the tools.
+		a.stage = event.step.label
+		return
+	case headingReceived, summaryReceived:
+		a.stage = ""
+		if telegramUnits(event.step.label) <= 80 {
+			a.heading = event.step.label
+		} else if event.kind == headingReceived {
+			a.heading = ""
+		}
+		// Short summaries can be live headings, but never interrupt an answer.
 		a.append(event)
 		if a.phase != answering && a.pageErr == nil {
 			a.phase = headingReceived
@@ -174,13 +193,9 @@ func (a *activityLog) append(event activityEvent) {
 }
 
 func (a *activityLog) feed() activityPreview {
-	return a.feedLines(len(a.lines))
-}
-
-func (a *activityLog) feedLines(n int) activityPreview {
-	if a.cachedLines != n {
-		a.cached = activityFeed(a.lines[:n])
-		a.cachedLines = n
+	if a.cachedLines != len(a.lines) {
+		a.cached = activityFeed(a.lines)
+		a.cachedLines = len(a.lines)
 	}
 	return a.cached
 }
@@ -200,6 +215,9 @@ func (a *activityLog) completed(failureTitle string) activityPreview {
 	view := a.feed()
 	if view.plain != "" {
 		title := a.title
+		if strings.EqualFold(strings.TrimSuffix(title, "."), "Done") {
+			title = ""
+		}
 		if failureTitle != "" {
 			title = failureTitle
 		} else if title == "" && len(a.files) > 0 {
@@ -217,34 +235,56 @@ func (a *activityLog) completed(failureTitle string) activityPreview {
 			if n != 1 {
 				title += "s"
 			}
-		} else if title == "" {
-			title = "Done"
 		}
-		view.summary = title + " · " + elapsed(time.Since(a.started)) + a.contextLabel
+		if title != "" {
+			title += " · "
+		}
+		view.summary = title + elapsed(time.Since(a.started)) + a.contextLabel
 	}
 	return view
 }
 
+// Replace only the timer we appended. Earlier pages may already be delivered.
+func (a *activityLog) updateTimer(t *runningTool, now time.Time) {
+	d := now.Sub(t.started)
+	if d < 5*time.Second || t.page != a.pages || a.pageErr != nil {
+		return
+	}
+	suffix := " · " + elapsed(d)
+	if suffix == t.timer {
+		return
+	}
+	units := a.units - telegramUnits(t.timer) + telegramUnits(suffix)
+	if units > activityDraftLimit {
+		return
+	}
+	line := &a.lines[t.line]
+	line.plain = strings.TrimSuffix(line.plain, t.timer) + suffix
+	line.html = strings.TrimSuffix(line.html, t.timer) + suffix
+	line.rich = strings.TrimSuffix(line.rich, t.timer) + suffix
+	t.timer, a.units, a.cachedLines = suffix, units, -1
+}
+
 // Called with mu held so the feed and streamed text share one snapshot.
 func (a *activityLog) live(now time.Time) activityPreview {
+	for i := range a.running {
+		a.updateTimer(&a.running[i], now)
+	}
 	ack := now.Before(a.acknowledgedUntil)
-	n := len(a.lines)
-	label := "Thinking"
+	label := a.heading
+	if label == "" {
+		label = a.stage
+	}
+	if label == "" {
+		label = "Thinking"
+	}
 	switch a.phase {
 	case starting:
 		label = "Getting ready"
 	case gettingFiles:
 		label = "Getting files"
-	case headingReceived:
-		// Promote the newest heading without repeating it in the live log.
-		if !ack && len(a.running) == 0 && n > 0 {
-			n--
-			label = textPreview(a.lines[n].plain, 40, false)
-		}
-	case toolFinished:
-		label = "Reviewing results"
 	case answering:
-		label = "Writing response"
+		label = "Typing"
 	case creatingSession:
 		label = "Creating session"
 	case openingSession:
@@ -256,7 +296,7 @@ func (a *activityLog) live(now time.Time) activityPreview {
 	}
 	d := now.Sub(a.started)
 	if ack {
-		label = "👀 Instruction received"
+		label = "✓ Instruction received"
 	} else if len(a.running) > 0 {
 		// The longest-running call may have started on a previous page.
 		t := a.running[0]
@@ -268,7 +308,7 @@ func (a *activityLog) live(now time.Time) activityPreview {
 	if d >= time.Second {
 		label += " · " + elapsed(d)
 	}
-	view := a.feedLines(n)
+	view := a.feed()
 	view.header = label + a.contextLabel
 	return view
 }
@@ -315,7 +355,7 @@ func (e activityEvent) line() activityPreview {
 		label += sep + s.code
 		markup += sep + "<code>" + html.EscapeString(s.code) + "</code>"
 	}
-	if e.kind == progressParagraph {
+	if e.kind == progressParagraph || e.kind == summaryReceived {
 		return activityPreview{plain: label, html: markup}
 	}
 	if e.kind == headingReceived {

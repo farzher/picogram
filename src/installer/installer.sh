@@ -196,6 +196,19 @@ fi
 
 install -d -m 0755 -- "${manager%/*}"
 install -m 0755 "$stage/setup" "$manager"
+# Loaded only by Picogram, not by the user's interactive Pi sessions.
+cat > "$stage/summaries.js" <<'JS'
+export default function (pi) {
+  pi.on("before_provider_request", ({ payload }, ctx) => {
+    if (ctx.model?.api !== "openai-codex-responses" || ctx.thinkingLevel === "off") return;
+    const reasoning = payload?.reasoning;
+    if (reasoning?.summary === "auto" && reasoning.effort !== "none") {
+      return { ...payload, reasoning: { ...reasoning, summary: "detailed" } };
+    }
+  });
+}
+JS
+install -m 0644 "$stage/summaries.js" "${manager%/*}/summaries.js"
 install -m 0755 "$stage/picogram-$arch" /usr/local/bin/picogram
 install -m 0644 "$stage/unit" "/etc/systemd/system/$service"
 systemctl enable "$service" || fail 'Could not enable Picogram. The service was not restarted.'

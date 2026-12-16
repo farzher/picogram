@@ -67,6 +67,7 @@ func (o *output) status(event activityEvent) {
 	a.mu.Lock()
 	switch event.kind {
 	case answerComplete:
+		a.stage, a.heading = "", ""
 		a.title = event.step.label
 		o.complete = o.answerStarted
 	case turnStarted:
