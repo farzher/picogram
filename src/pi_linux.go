@@ -558,17 +558,35 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 		wroteText = true
 		return notify(text)
 	}
-	// Only buffer a possible metadata line, even when split across deltas.
-	// Ordinary replies stream as soon as they diverge from the marker.
 	const marker = "[[activity:"
 	var pending, title string
+	// Pi can concatenate a stage marker directly onto a progress paragraph.
+	// Hold only a possible suffix until message_end confirms tool use.
+	emitBody := func(text string) error {
+		for i := max(0, len(text)-256); i < len(text); i++ {
+			if text[i] != '[' {
+				continue
+			}
+			suffix := strings.TrimRight(text[i:], " \t\r\n")
+			n := min(len(suffix), len(marker))
+			if !strings.EqualFold(suffix[:n], marker[:n]) || strings.ContainsAny(suffix, "\r\n") {
+				continue
+			}
+			if _, rest, closed := strings.Cut(suffix, "]]"); closed && rest != "" {
+				continue
+			}
+			pending = text[i:]
+			return emit(text[:i])
+		}
+		return emit(text)
+	}
 	var body bool
 	writeText := func(text string) error {
-		if body {
-			return emit(text)
-		}
 		text = pending + text
 		pending = ""
+		if body {
+			return emitBody(text)
+		}
 		line, rest, newline := strings.Cut(strings.TrimLeft(text, " \t\r\n"), "\n")
 		// Compare just the marker, not the title or the reply body.
 		n := min(len(line), len(marker))
@@ -581,12 +599,12 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 				if value, ok := strings.CutSuffix(strings.TrimSpace(line[len(marker):]), "]]"); ok {
 					title = textPreview(value, 36, false)
 					body = true
-					return emit(rest)
+					return emitBody(rest)
 				}
 			}
 		}
 		body = true
-		return emit(text)
+		return emitBody(text)
 	}
 	type thinkingBlock struct {
 		stream thinkingHeading
@@ -741,10 +759,9 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 				// turn_end and agent_end repeat content and can precede more work.
 				// Only message_end classifies this assistant message.
 				// A stage marker can be the whole text block, with no trailing newline.
-				if tools && strings.HasSuffix(strings.TrimSpace(pending), "]]") {
-					if e = writeText("\n"); e != nil {
-						return result{}, e
-					}
+				if stage, ok := strings.CutSuffix(strings.TrimSpace(pending), "]]"); tools && ok && len(stage) >= len(marker) {
+					title = textPreview(stage[len(marker):], 36, false)
+					pending = ""
 				}
 				if e = emit(pending); e != nil {
 					return result{}, e

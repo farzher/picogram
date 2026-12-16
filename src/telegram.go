@@ -349,10 +349,9 @@ func (t *telegram) draft(ctx context.Context, chat, id int64, text string, activ
 		}
 		var e error
 		if live {
+			// Keep streamed paragraphs in the feed. The completed disclosure
+			// supplies Telegram's full-width separator above the answer.
 			tail := telegramRichHTML(text)
-			if tail != "" {
-				tail = "<hr/>" + tail
-			}
 			e = tryActivitySparkle(&t.noRichSparkle, func(sparkle bool) error {
 				return send(activity.draftMarkup(true, sparkle) + tail)
 			})
@@ -433,8 +432,6 @@ func richReplyHTML(text string, activity activityPreview) string {
 		log := activity.rich
 		if activity.summary != "" {
 			log = "<details><summary>" + html.EscapeString(activity.summary) + "</summary>" + log + "</details>"
-		} else {
-			log += "<hr/>"
 		}
 		formatted = log + formatted
 	}
