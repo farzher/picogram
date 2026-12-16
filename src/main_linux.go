@@ -34,6 +34,7 @@ type gateway struct {
 	activeSeq           string
 	activePrompt        bool // Text can steer throughout a prompt, including while streaming.
 	stop                context.CancelFunc
+	idle                <-chan *rpc // Owned by the serial task worker.
 }
 
 func main() {
@@ -158,6 +159,9 @@ func run() error {
 		if e := <-errs; err == nil || errors.Is(err, context.Canceled) {
 			err = e
 		}
+	}
+	if _, e := g.takePi("", ""); e != nil {
+		return e
 	}
 	if errors.Is(err, context.Canceled) {
 		return nil

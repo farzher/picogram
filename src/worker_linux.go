@@ -388,7 +388,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 		g.activePrompt = prompt
 		g.mu.Unlock()
 
-		// Telegram can stall independently while Pi continues and exits promptly.
+		// A stalled Telegram delivery must not delay Pi's work or idle timeout.
 		done := make(chan struct{})
 		completion = done
 		go func() {

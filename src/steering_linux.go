@@ -55,6 +55,9 @@ func (g *gateway) steer(ctx context.Context, p *rpc, target string, responses <-
 		if err := save(filepath.Join(dir, "running.json"), false); err != nil {
 			return diskError{err}
 		}
+		// Never reuse Pi with an unacknowledged steering request. The prompt
+		// joins this goroutine before the worker decides whether to keep Pi.
+		p.steerPending = true
 		if err := p.sendContext(ctx, map[string]string{"type": "steer", "id": steerID, "message": text}); err != nil {
 			if ctx.Err() != nil {
 				return nil // Keep the running marker: a partial write is ambiguous.
@@ -71,6 +74,7 @@ func (g *gateway) steer(ctx context.Context, p *rpc, target string, responses <-
 				return nil
 			}
 		}
+		p.steerPending = false
 		r := result{Steered: ok}
 		if !ok {
 			r = result{Notice: "Pi couldn’t steer with that message. Resend it with /queue to run it separately.", Failed: true}

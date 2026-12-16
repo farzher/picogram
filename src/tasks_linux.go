@@ -76,7 +76,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 		if e != nil {
 			return result{}, diskError{e}
 		}
-		r, e := g.withPi(check, sessions, p.Session, "", func(pi *rpc) (result, error) {
+		r, e := g.withPi(check, sessions, p.Session, func(pi *rpc) (result, error) {
 			if e := pi.prepare(&p, savePrefs, quiet); e != nil {
 				return result{}, e
 			}
@@ -156,7 +156,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			return r, diskError{e}
 		}
 		if cmd == "/compact" {
-			return g.withPi(ctx, sessions, p.Session, "", func(pi *rpc) (result, error) {
+			return g.withPi(ctx, sessions, p.Session, func(pi *rpc) (result, error) {
 				if e := pi.prepare(&p, savePrefs, quiet); e != nil {
 					return result{}, e
 				}
@@ -193,7 +193,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 		return result{Notice: sessionHeading(ref.caption(), p.Session) + "\n" + note, HTML: true, Keyboard: keyboard{}.add("Sessions", "list")}, storeRef(ref)
 	}
 	if cmd == "/model" || cmd == "/thinking" {
-		return g.withPi(ctx, sessions, p.Session, "", func(pi *rpc) (result, error) {
+		return g.withPi(ctx, sessions, p.Session, func(pi *rpc) (result, error) {
 			if e := pi.initPrefs(&p, savePrefs, out); e != nil {
 				return result{}, e
 			}
@@ -259,7 +259,17 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 	if e := mkdir(files); e != nil {
 		return r, diskError{e}
 	}
-	r, err = g.withPi(ctx, sessions, p.Session, files, func(pi *rpc) (result, error) {
+	r, err = g.withPi(ctx, sessions, p.Session, func(pi *rpc) (result, error) {
+		// Pi's environment and system prompt are fixed at startup. Bind their
+		// stable paths to this job only, including the session switch request.
+		current := filepath.Join(user, "current")
+		if e := os.Remove(current); e != nil && !os.IsNotExist(e) {
+			return result{}, diskError{e}
+		}
+		if e := os.Symlink(dir, current); e != nil {
+			return result{}, diskError{e}
+		}
+		defer os.Remove(current)
 		if e := pi.prepare(&p, savePrefs, out); e != nil {
 			return result{Notice: "Pi could not restore model/thinking preferences. Check /model and /thinking.", Failed: true}, e
 		}
@@ -288,7 +298,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 		}
 		return reply, e
 	})
-	// Only honor this job's request after Pi has settled and exited cleanly.
+	// Only honor this job's request after Pi has settled successfully.
 	if err != nil || r.Failed || ctx.Err() != nil {
 		return r, err
 	}
@@ -459,17 +469,30 @@ func safeName(name string) string {
 	return "attachment"
 }
 
-func (g *gateway) withPi(ctx context.Context, dir, id, files string, fn func(*rpc) (result, error)) (result, error) {
+func (g *gateway) withPi(ctx context.Context, dir, id string, fn func(*rpc) (result, error)) (result, error) {
 	if e := ctx.Err(); e != nil {
 		return result{}, e
 	}
-	p, e := g.startPi(dir, id, files)
+	p, e := g.takePi(dir, id)
 	if e != nil {
 		return result{}, e
 	}
+	if p == nil {
+		if e := ctx.Err(); e != nil {
+			return result{}, e
+		}
+		p, e = g.startPi(dir, id)
+		if e != nil {
+			return result{}, e
+		}
+	}
 	unwatch := g.watch(ctx, p)
-	defer unwatch()
 	r, e := fn(p)
+	unwatch()
+	if e == nil && !r.Failed && ctx.Err() == nil && !p.steerPending && g.alone(p) {
+		g.parkPi(p)
+		return r, nil
+	}
 	exit, fatal := g.finishPi(p)
 	if fatal != nil {
 		return result{}, fatal
