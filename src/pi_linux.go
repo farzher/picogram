@@ -243,7 +243,7 @@ func (g *gateway) parkPi(p *rpc) {
 		defer close(idle)
 		select {
 		case idle <- p:
-		case <-time.After(time.Minute):
+		case <-time.After(15 * time.Minute):
 			if _, fatal := g.finishPi(p); fatal != nil {
 				log.Fatal(fatal)
 			}
