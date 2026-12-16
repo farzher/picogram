@@ -35,6 +35,7 @@ type result struct {
 	Answers         []answerRange `json:",omitempty"` // Earlier completed replies, excluding progress.
 	Failed, Files   bool
 	failureTitle    string   // Folded into ActivitySummary before saving.
+	editorText      string   // Private RPC command output, never delivered to Telegram.
 	Steered         bool     `json:",omitempty"`
 	Keyboard        keyboard `json:",omitempty"`
 	HTML            bool     `json:",omitempty"` // Gateway-authored notices only.

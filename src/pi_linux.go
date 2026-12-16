@@ -328,10 +328,10 @@ func (g *gateway) finishPi(p *rpc) (exit error, fatal error) {
 }
 
 type record struct {
-	Type, ID, Method string
-	Success, Aborted bool
-	Data, Error      json.RawMessage
-	Update           struct {
+	Type, ID, Method, Text string
+	Success, Aborted       bool
+	Data, Error            json.RawMessage
+	Update                 struct {
 		Type, Delta, Content string
 		ContentIndex         int
 	} `json:"assistantMessageEvent"`
@@ -533,6 +533,8 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 		return result{}, e
 	}
 	var ack, started, settled, aborted, providerFailed, extensionFailed bool
+	var editorText string
+	reply := result{Files: true}
 	var steerResponses chan bool
 	var stopSteering context.CancelFunc
 	var steerDone chan error
@@ -643,6 +645,10 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 			return result{}, e
 		}
 		switch r.Type {
+		case "extension_ui_request":
+			if !started && r.Method == "set_editor_text" {
+				editorText = r.Text
+			}
 		case "response":
 			if r.ID == steerID && steerResponses != nil {
 				select {
@@ -668,6 +674,7 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 			case "started":
 				started = true
 			case "handled":
+				reply.editorText = editorText
 				settled = true
 			}
 		case "agent_start":
@@ -805,7 +812,7 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 			case extensionFailed:
 				return result{Notice: "A Pi extension reported an error.", Failed: true}, nil
 			default:
-				return result{Files: true}, nil
+				return reply, nil
 			}
 		}
 	}

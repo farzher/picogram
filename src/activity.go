@@ -26,6 +26,8 @@ const (
 	toolStarted
 	toolFinished
 	compacting
+	preparingHandoff
+	continuing
 	creatingSession
 	openingSession
 	retrying
@@ -291,6 +293,10 @@ func (a *activityLog) live(now time.Time) activityPreview {
 		label = "Opening session"
 	case compacting:
 		label = "Compacting context"
+	case preparingHandoff:
+		label = "Preparing handoff"
+	case continuing:
+		label = "Continuing in fresh context"
 	case retrying:
 		label = "Retrying request"
 	}

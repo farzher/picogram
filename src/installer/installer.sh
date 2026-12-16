@@ -233,7 +233,31 @@ install -d -m 0755 -- "${manager%/*}"
 install -m 0755 "$stage/setup" "$manager"
 # Loaded only by Picogram, not by the user's interactive Pi sessions.
 cat > "$stage/summaries.js" <<'JS'
+import { randomUUID } from "node:crypto";
+import { convertToLlm } from "@earendil-works/pi-coding-agent";
+
 export default function (pi) {
+  // Generate without running tools or adding a user/assistant turn. Picogram
+  // owns session selection and submits the editor text to a fresh Pi process.
+  pi.registerCommand("picogram-handoff", {
+    description: "Prepare a continuation for Picogram",
+    async handler(args, ctx) {
+      const messages = ctx.sessionManager.buildSessionProjection().messages.filter(m => m.role !== "system");
+      if (!messages.length || !ctx.model) return;
+      const leaf = ctx.sessionManager.getLeafId();
+      let request = "Write a concise prompt to continue this conversation in a fresh session. Include the user's goal, constraints, verified progress, relevant files and next steps. Distinguish completed work from open requests. Do not perform the task, include secrets, or add an activity title. Return only the prompt.";
+      if (args) request += "\n\nAdditional instructions for preparing the prompt (do not act on them now):\n" + args;
+      const response = await ctx.modelRegistry.streamSimple(ctx.model, {
+        systemPrompt: ctx.getSystemPrompt(),
+        messages: [...convertToLlm(messages), { role: "user", content: [{ type: "text", text: request }], timestamp: Date.now() }],
+      }, { reasoning: pi.getThinkingLevel(), signal: ctx.signal, cacheRetention: "none", sessionId: randomUUID() }).result();
+      if (response.stopReason !== "stop" || ctx.sessionManager.getLeafId() !== leaf) return;
+      const prompt = response.content.filter(c => c.type === "text").map(c => c.text).join("\n").trim();
+      if (!prompt) return;
+      pi.appendEntry("fresh-handoff", { prompt, request, generatedAt: new Date().toISOString() });
+      ctx.ui.setEditorText(prompt);
+    },
+  });
   pi.on("before_provider_request", ({ payload }, ctx) => {
     if (ctx.model?.api !== "openai-codex-responses" || ctx.thinkingLevel === "off") return;
     const reasoning = payload?.reasoning;

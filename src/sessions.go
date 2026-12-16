@@ -26,6 +26,7 @@ const settingsTitle = "Settings · "
 const helpText = `<b>Sessions</b>
 /new [prompt] · /sessions · /resume [id]
 /name [title] · /unname · /compact
+/handoff [instructions] — continue in a fresh session
 /model · /thinking
 
 <b>While Pi works</b>

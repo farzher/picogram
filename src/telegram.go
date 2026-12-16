@@ -298,6 +298,7 @@ func (t *telegram) registerMenu(ctx context.Context) {
 		{"name", "Name and prioritize this session"},
 		{"unname", "Remove session name"},
 		{"compact", "Summarize earlier messages"},
+		{"handoff", "Continue in a fresh session"},
 		{"stop", "Stop current task"},
 		{"queue", "Queue a separate task"},
 		{"model", "Choose model"},
