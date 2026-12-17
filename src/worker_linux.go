@@ -444,6 +444,10 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 			return e
 		}
 		o.activity.phase = phase
+		o.activity.pageLimit = activityDraftLimit
+		if !g.tg.noRichSend.Load() && phase != preparingHandoff {
+			o.activity.pageLimit = richActivityLimit
+		}
 		if prompt || phase != starting {
 			const maxDraftID = 1<<31 - 1
 			seq, _ := strconv.ParseInt(filepath.Base(dir), 10, 64)
@@ -614,7 +618,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 							if err := load(activityPath(dir, p.ActivityPages), &part); err != nil {
 								return err
 							}
-							activity = activityPreview{plain: part.Plain, html: part.HTML}
+							activity = activityPreview{plain: part.Plain, html: part.HTML, rich: part.Rich}
 						} else if finished && firstLog && canCombine && (visible || includeNotice) && !prior {
 							// Keep the one-message draft layout when no page or log
 							// has already been committed. Checkpoint both together.
@@ -646,8 +650,8 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 							// If it doesn't fit as one message, save the log first.
 						}
 						attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
-						plain, formatted := activity.regular()
-						id, err := g.tg.sendRendered(attempt, chat, p.ActivityMessage, plain, formatted)
+						tryRich := (overflow || finished) && p.ActivityMessage == 0 && !g.tg.noRichSend.Load()
+						id, _, err := g.tg.reply(attempt, chat, p.ActivityMessage, "", tryRich, activity)
 						cancel()
 						if err != nil && !permanent(err) {
 							deferDelivery()

@@ -381,6 +381,7 @@ func (t *telegram) draft(ctx context.Context, chat, id int64, text string, activ
 			return e
 		}
 	}
+	activity = activity.clipRegular(activityDraftLimit)
 	args := map[string]any{"chat_id": chat, "draft_id": id, "parse_mode": "HTML"}
 	sendText := func(content string) error {
 		args["text"] = content
@@ -441,7 +442,7 @@ func richFallback(err error, unavailable *atomic.Bool) bool {
 // Keep the answer draft and the saved rich reply in the same layout.
 func richReplyHTML(text string, activity activityPreview) string {
 	formatted := telegramRichHTML(text)
-	if formatted == "" {
+	if formatted == "" && text != "" {
 		return ""
 	}
 	if activity.rich != "" {
@@ -483,7 +484,26 @@ func (a activityPreview) regularBudget() int {
 	return limit
 }
 
+// Regular Telegram cannot display a full rich activity page. Keep the latest
+// entries instead of introducing a second pagination and delivery path.
+func (a activityPreview) clipRegular(limit int) activityPreview {
+	if telegramUnits(a.plain) <= limit {
+		return a
+	}
+	tail := a.plain[len(a.plain)-limit+4:]
+	if _, rest, ok := strings.Cut(tail, "\n"); ok && rest != "" {
+		tail = rest
+	}
+	a.plain = "…\n" + strings.ToValidUTF8(tail, "�")
+	a.html = html.EscapeString(a.plain)
+	return a
+}
+
 func regularReply(text string, activity activityPreview) (plain, formatted string, fits bool) {
+	if text == "" {
+		plain, formatted = activity.clipRegular(activityDraftLimit).regular()
+		return plain, formatted, true
+	}
 	if telegramUnits(text) > activity.regularBudget() {
 		return "", "", false
 	}

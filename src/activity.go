@@ -85,6 +85,7 @@ type activityLog struct {
 	files             map[string]bool // Successful file operations; true for edits or writes.
 	lines             []activityPreview
 	units             int
+	pageLimit         int
 	dir               string
 	pages             int
 	pageErr           error
@@ -163,14 +164,12 @@ func (a *activityLog) apply(event activityEvent) {
 	a.phase = event.kind
 }
 
-const activityDraftLimit = 4096 - 128 // Room for phase, timer, context and sparkle.
-// Reserve room for the answer under Telegram's 500-block limit. Start a
-// new page rather than changing the markup of a list that's already visible.
-const activityPageLines = 200
+const activityDraftLimit = regularLimit - 128 // Individual entries must fit regular Telegram.
+const richActivityLimit = richLimit - 128     // Leave room for the activity header.
 
 // Spool complete pages beside the reply so slow delivery and restarts don't
 // require keeping the whole task's activity in memory.
-type activityPage struct{ Plain, HTML string }
+type activityPage struct{ Plain, HTML, Rich string }
 
 func activityPath(dir string, index int) string {
 	return filepath.Join(dir, "activity-"+strconv.Itoa(index)+".json")
@@ -182,9 +181,9 @@ func (a *activityLog) append(event activityEvent) {
 	}
 	line := event.line()
 	units := telegramUnits(line.plain) + 1 // Reserve the line break.
-	if len(a.lines) >= activityPageLines || (a.units+units > activityDraftLimit && len(a.lines) > 0) {
+	if a.units+units > a.pageLimit && len(a.lines) > 0 {
 		view := a.feed()
-		a.pageErr = save(activityPath(a.dir, a.pages), activityPage{view.plain, view.html})
+		a.pageErr = save(activityPath(a.dir, a.pages), activityPage{view.plain, view.html, view.rich})
 		if a.pageErr != nil {
 			return
 		}
@@ -263,7 +262,7 @@ func (a *activityLog) updateTimer(t *runningTool, now time.Time) {
 		return
 	}
 	units := a.units - telegramUnits(t.timer) + telegramUnits(suffix)
-	if units > activityDraftLimit {
+	if units > a.pageLimit {
 		return
 	}
 	line := &a.lines[t.line]
