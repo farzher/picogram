@@ -82,6 +82,7 @@ func newSession(refs string) (string, error) {
 
 type contextUsage struct {
 	Tokens        *int
+	Estimate      int `json:",omitempty"` // Pi reports no measured usage immediately after compaction.
 	ContextWindow int
 	Cost          float64
 }

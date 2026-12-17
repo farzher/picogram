@@ -472,7 +472,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 		stopTyping = cancelTyping
 		defer cancelTyping()
 		go g.tg.keepTyping(typingCtx, j.Message.Chat.ID)
-		if phase == preparingHandoff {
+		if phase == compacting || phase == preparingHandoff {
 			// Include the saved session usage in the very first draft.
 			select {
 			case <-updates:

@@ -78,6 +78,9 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 		ref.Used = time.Now()
 		usage, ok := pi.contextUsage(quiet)
 		if ok {
+			if usage.Tokens == nil {
+				usage.Estimate = ref.Usage.Estimate
+			}
 			usage.Cost += ref.HandoffCost
 			ref.Usage = usage
 		}
@@ -172,6 +175,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			return r, diskError{e}
 		}
 		if cmd == "/compact" {
+			status(activityEvent{kind: contextUpdated, usage: ref.Usage})
 			return g.withPi(ctx, sessions, p.Session, func(pi *rpc) (result, error) {
 				if e := pi.prepare(&p, savePrefs, quiet); e != nil {
 					return result{}, e
@@ -194,10 +198,24 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 					}
 					return result{Notice: "Pi couldn’t compact this session. Check /model and try again.", Failed: true}, nil
 				}
+				var sizes struct{ TokensBefore, EstimatedTokensAfter int }
+				// Older Pi versions may omit the estimates. Never reuse the old
+				// token count as the new size if the stats request fails.
+				_ = json.Unmarshal(response.Data, &sizes)
+				if sizes.TokensBefore <= 0 {
+					sizes.TokensBefore, _ = ref.Usage.size()
+				}
+				ref.Usage.Tokens, ref.Usage.Estimate = nil, sizes.EstimatedTokensAfter
 				if _, e := refresh(pi, &ref); e != nil {
 					return result{}, e
 				}
-				return result{Notice: sessionHeading(ref.caption(), p.Session) + ref.Usage.suffix() + "\n\nEarlier messages summarized.", HTML: true}, nil
+				status(activityEvent{kind: contextUpdated, usage: ref.Usage})
+				status(activityEvent{kind: summaryReceived, step: activityStep{label: "Summarized earlier messages and kept recent messages intact."}})
+				if e := out(compactReply(sizes.TokensBefore, ref.Usage)); e != nil {
+					return result{}, e
+				}
+				status(activityEvent{kind: answerComplete, step: activityStep{label: "Compacted context"}})
+				return result{}, nil
 			})
 		}
 		ref.Name = ""

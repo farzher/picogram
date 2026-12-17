@@ -105,8 +105,6 @@ func (a *activityLog) apply(event activityEvent) {
 		if a.phase == headingReceived {
 			return
 		}
-	case compacting:
-		a.contextLabel = ""
 	case steerAccepted:
 		a.acknowledgedUntil = now.Add(3 * time.Second)
 		return
