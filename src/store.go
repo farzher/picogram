@@ -191,6 +191,14 @@ func (g *gateway) receipt(u update) error {
 	// Only the poller writes the cursor after startup.
 	c := cursor{g.cursor.Seq, u.ID, time.Now()}
 	worker, lane := g, -1
+	if s := u.Stopped; s != nil && s.Chat.Type == "private" && s.DraftID != 0 {
+		// A delayed tap must never cancel a newer task.
+		g.mu.Lock()
+		if w := g.users[s.Chat.ID]; w != nil && w.activeDraft == s.DraftID && w.stop != nil {
+			w.stop()
+		}
+		g.mu.Unlock()
+	}
 	if m := u.Message; g.authorized(m) {
 		worker, lane = g.users[m.From.ID], 0
 		cmd, arg := command(m.Text)

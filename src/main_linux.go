@@ -40,6 +40,7 @@ type gateway struct {
 	fallback     bool // Also retire queued jobs from revoked users.
 	wake         chan struct{}
 	activeSeq    string
+	activeDraft  int64
 	activePrompt bool // Text can steer throughout a prompt, including while streaming.
 	stop         context.CancelFunc
 	idle         <-chan *rpc // Owned by the serial task worker.

@@ -47,6 +47,10 @@ type update struct {
 	ID       int64     `json:"update_id"`
 	Message  *message  `json:"message"`
 	Callback *callback `json:"callback_query"`
+	Stopped  *struct {
+		Chat    chatInfo `json:"chat"`
+		DraftID int64    `json:"draft_id"`
+	} `json:"stopped_message_generation"`
 }
 type sender struct{ ID int64 }
 type chatInfo struct {
@@ -254,7 +258,7 @@ func (g *gateway) poll(ctx context.Context) error {
 				offset = c.Update + 1
 			}
 			var batch []update
-			e := g.tg.call(ctx, "getUpdates", map[string]any{"offset": offset, "timeout": 30, "limit": 8, "allowed_updates": []string{"message", "callback_query"}}, &batch)
+			e := g.tg.call(ctx, "getUpdates", map[string]any{"offset": offset, "timeout": 30, "limit": 8, "allowed_updates": []string{"message", "callback_query", "stopped_message_generation"}}, &batch)
 			if e != nil {
 				return e
 			}
@@ -332,7 +336,7 @@ func (t *telegram) keepTyping(ctx context.Context, chat int64) {
 	}
 }
 
-func (t *telegram) draft(ctx context.Context, chat, id int64, text string, activity activityPreview) error {
+func (t *telegram) draft(ctx context.Context, chat, id int64, text string, activity activityPreview, canStop bool) error {
 	timeout := 2 * time.Second
 	if text == "" {
 		timeout = 1500 * time.Millisecond // Keep optional progress from holding up answers.
@@ -345,7 +349,7 @@ func (t *telegram) draft(ctx context.Context, chat, id int64, text string, activ
 	if !t.noRichDraft.Load() && !t.noRichSend.Load() {
 		send := func(content string) error {
 			return t.call(attempt, "sendRichMessageDraft", map[string]any{
-				"chat_id": chat, "draft_id": id, "rich_message": richContent{HTML: content},
+				"chat_id": chat, "draft_id": id, "can_stop": canStop, "rich_message": richContent{HTML: content},
 			}, nil)
 		}
 		// Budget for the activity above both progress and final answer drafts.
@@ -379,7 +383,7 @@ func (t *telegram) draft(ctx context.Context, chat, id int64, text string, activ
 		}
 	}
 	activity = activity.clipRegular(activityDraftLimit)
-	args := map[string]any{"chat_id": chat, "draft_id": id, "parse_mode": "HTML"}
+	args := map[string]any{"chat_id": chat, "draft_id": id, "can_stop": canStop, "parse_mode": "HTML"}
 	sendText := func(content string) error {
 		args["text"] = content
 		return t.call(attempt, "sendMessageDraft", args, nil)

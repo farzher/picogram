@@ -299,7 +299,7 @@ func (g *gateway) execute(task context.Context, dir string, j job, o *output) (r
 	g.mu.Lock()
 	taskErr := task.Err()
 	g.stop()
-	g.activeSeq, g.activePrompt, g.stop = "", false, nil
+	g.activeSeq, g.activeDraft, g.activePrompt, g.stop = "", 0, false, nil
 	g.mu.Unlock()
 	var disk diskError
 	if errors.As(e, &disk) {
@@ -469,7 +469,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 		var cancel context.CancelFunc
 		task, cancel = context.WithTimeout(ctx, g.timeout)
 		g.mu.Lock()
-		g.activeSeq, g.stop = filepath.Base(dir), cancel
+		g.activeSeq, g.activeDraft, g.stop = filepath.Base(dir), draftID, cancel
 		g.activePrompt = prompt
 		g.mu.Unlock()
 
@@ -613,7 +613,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 				final := draftView{text: body, activity: activity}
 				if preview != final {
 					attempt, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-					_ = g.tg.draft(attempt, chat, draftID, final.text, final.activity)
+					_ = g.tg.draft(attempt, chat, draftID, final.text, final.activity, false)
 					cancel()
 					preview = final
 				}
@@ -723,7 +723,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 					// Let in-flight drafts finish before sending the final message.
 					// Canceling HTTP when Pi finishes can leave Telegram processing
 					// a draft that arrives after the message meant to replace it.
-					if err := g.tg.draft(ctx, chat, draftID, view.text, view.activity); err != nil {
+					if err := g.tg.draft(ctx, chat, draftID, view.text, view.activity, !finished); err != nil {
 						switch {
 						case !permanent(err):
 							*nextDraft = time.Now().Add(activityRetry)
