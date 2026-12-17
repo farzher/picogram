@@ -242,6 +242,10 @@ func (a *activityLog) completed(failureTitle string) activityPreview {
 	return view
 }
 
+func activityTitle(text string) string {
+	return textPreview(text, 36, false)
+}
+
 func (a *activityLog) summary(title string) string {
 	if title != "" {
 		title += " · "

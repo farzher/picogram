@@ -111,8 +111,11 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 		if r.Notice == "" {
 			r.Notice = "Model unavailable · Try /model."
 		}
-		r.SessionSummary = ref.summary()
-		r.Notice = sessionCard(ref, p.Session) + "\n" + r.Notice
+		if cmd == "/new" {
+			r.Notice = "✨ <b>New Session</b> · 0%\n\n" + r.Notice
+		} else {
+			r.setSession(ref)
+		}
 		r.HTML, r.Keyboard = true, settingsKeys()
 		return r, e
 	}
@@ -224,7 +227,9 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			ref.Name = arg
 			note = "★ Prioritized in /sessions."
 		}
-		return result{Notice: sessionCard(ref, p.Session) + "\n\n" + note, SessionSummary: ref.summary(), HTML: true, Keyboard: keyboard{}.add("Sessions", "list")}, storeRef(ref)
+		r = result{Notice: settingsSummary(p.Model, p.Thinking) + "\n\n" + note, HTML: true, Keyboard: keyboard{}.add("Sessions", "list")}
+		r.setSession(ref)
+		return r, storeRef(ref)
 	}
 	if cmd == "/model" || cmd == "/thinking" {
 		return g.withPi(ctx, sessions, p.Session, func(pi *rpc) (result, error) {
@@ -544,12 +549,11 @@ func (p *rpc) contextUsage(out func(string) error) (contextUsage, bool) {
 	return stats.ContextUsage, true
 }
 
-func (ref sessionRef) summary() string {
-	return "Session" + ref.Usage.format(" · %s", " · %s context")
-}
-
-func sessionCard(ref sessionRef, id string) string {
-	return "<b>" + html.EscapeString(ref.caption()) + "</b>\nID <code>" + id[:8] + "</code>"
+func (r *result) setSession(ref sessionRef) {
+	r.SessionSummary = activityTitle(ref.caption()) + ref.Usage.suffix()
+	if ref.Name == "" && ref.Preview == "" {
+		r.SessionSummary = "✨ " + r.SessionSummary
+	}
 }
 
 func sessionNotice(s piState) string {
@@ -566,11 +570,11 @@ func sessionNotice(s piState) string {
 
 func settingsSummary(model, thinking string) string {
 	if model == "" {
-		return ""
+		return "Choose a model with /model."
 	}
-	line := settingsTitle + "<code>" + html.EscapeString(model) + "</code>"
+	line := "<code>" + html.EscapeString(model) + "</code>"
 	if thinking != "" {
-		line += " · <b>" + html.EscapeString(thinking) + "</b>"
+		line += " · <code>" + html.EscapeString(thinking) + "</code>"
 	}
 	return line
 }

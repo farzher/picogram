@@ -128,5 +128,5 @@ func modelMenu(options []modelOption, levels []string, s piState) result {
 	if len(options) == 0 {
 		notice += "\nNo Sol or Astra models available. Check Pi’s provider configuration."
 	}
-	return result{Notice: notice, HTML: true, Keyboard: keys}
+	return result{Notice: notice, HTML: true, Keyboard: keys, RegularText: true}
 }

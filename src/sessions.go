@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"html"
 	"log"
 	"os"
 	"path/filepath"
@@ -21,8 +22,6 @@ var sessionPrefix = regexp.MustCompile(`^[0-9a-f-]{8,36}$`)
 type prefs struct {
 	Session, Provider, Model, Thinking string
 }
-
-const settingsTitle = "Model: "
 
 const helpText = `<b>Sessions</b>
 /new — start fresh with an empty context
@@ -69,8 +68,8 @@ func cleanName(arg string) string {
 		}
 		return r
 	}, arg)), " "))
-	if len(name) > 36 {
-		return strings.TrimSpace(string(name[:35])) + "…"
+	if len(name) > 64 {
+		return strings.TrimSpace(string(name[:63])) + "…"
 	}
 	return string(name)
 }
@@ -193,7 +192,7 @@ func sessionPicker(refs, selected, after string) (result, error) {
 			return
 		}
 		if n == selected {
-			title = ref.caption()
+			title = html.EscapeString(ref.caption()) + " · <code>" + n[:8] + "</code>"
 		}
 		row := sessionRow{id: n, sessionRef: ref}
 		// Hide abandoned new sessions, not conversations with missing usage.
@@ -221,7 +220,7 @@ func sessionPicker(refs, selected, after string) (result, error) {
 		intro += fmt.Sprintf("\nUnreadable sessions skipped: %d", skipped)
 	}
 	if len(rows) == 0 && after == "" {
-		return result{Notice: intro + "\nSend a message to begin, or tap New Session.", Keyboard: keys}, nil
+		return result{Notice: intro + "\nSend a message to begin, or tap New Session.", HTML: true, Keyboard: keys}, nil
 	}
 	now := time.Now()
 	for _, row := range rows[:min(pageSize, len(rows))] {
@@ -245,5 +244,5 @@ func sessionPicker(refs, selected, after string) (result, error) {
 	if after != "" {
 		keys = keys.add("↑ First page", "list")
 	}
-	return result{Notice: intro + "\n★ Named first · Last used · Context used", Keyboard: keys}, nil
+	return result{Notice: intro + "\n★ Named first · Last used · Context used", HTML: true, Keyboard: keys}, nil
 }

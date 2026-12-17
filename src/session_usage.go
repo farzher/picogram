@@ -27,23 +27,19 @@ func (u contextUsage) size() (int, string) {
 }
 
 func (u contextUsage) suffix() string {
-	return u.format(" · %s", " · %s")
-}
-
-func (u contextUsage) format(cost, context string) string {
 	var label string
 	if u.Cost > 0 {
-		label = fmt.Sprintf(cost, fmt.Sprintf("$%.2f", max(0.01, u.Cost)))
+		label = fmt.Sprintf(" · $%.2f", max(0.01, u.Cost))
 	}
 	if u.Tokens != nil && *u.Tokens == 0 {
-		return label + fmt.Sprintf(context, "0%")
+		return label + " · 0%"
 	}
 	tokens, prefix := u.size()
 	if tokens <= 0 || u.ContextWindow <= 0 {
 		return label
 	}
 	pct := 100 * float64(tokens) / float64(u.ContextWindow)
-	return label + fmt.Sprintf(context, fmt.Sprintf("%s%.0f%%", prefix, max(1, pct)))
+	return label + fmt.Sprintf(" · %s%.0f%%", prefix, max(1, pct))
 }
 
 func compactReply(before int, usage contextUsage) string {

@@ -95,6 +95,7 @@ func (c *callback) command() *message {
 		return nil
 	}
 	var text string
+	var editMenu int64
 	switch c.Data {
 	case "new":
 		text = "/new"
@@ -107,6 +108,10 @@ func (c *callback) command() *message {
 		}
 		switch kind {
 		case "m", "t":
+			// Only picker choices edit in place. Empty payloads open a new menu.
+			if payload != "" {
+				editMenu = c.Message.ID
+			}
 			text = "/model " + payload
 			if kind == "t" {
 				text = "/thinking " + payload
@@ -123,12 +128,7 @@ func (c *callback) command() *message {
 			return nil
 		}
 	}
-	m := &message{From: c.From, Chat: c.Message.Chat, Text: text}
-	// Navigate in place, but never overwrite the original /new or /status notice.
-	if strings.HasPrefix(c.Message.Text, settingsTitle) {
-		m.EditMenu = c.Message.ID
-	}
-	return m
+	return &message{From: c.From, Chat: c.Message.Chat, Text: text, EditMenu: editMenu}
 }
 
 func newTelegram(token string) *telegram {
@@ -436,6 +436,10 @@ func richFallback(err error, unavailable *atomic.Bool) bool {
 	return api.code == 400 && !api.unchanged
 }
 
+func richDetails(summary, body string) string {
+	return "<details><summary>" + html.EscapeString(summary) + "</summary>" + body + "</details>"
+}
+
 // Keep the answer draft and the saved rich reply in the same layout.
 func richReplyHTML(text string, activity activityPreview) string {
 	formatted := telegramRichHTML(text)
@@ -445,7 +449,7 @@ func richReplyHTML(text string, activity activityPreview) string {
 	if activity.rich != "" {
 		log := activity.rich
 		if activity.summary != "" {
-			log = "<details><summary>" + html.EscapeString(activity.summary) + "</summary>" + log + "</details>"
+			log = richDetails(activity.summary, log)
 		}
 		formatted = log + formatted
 	} else if activity.summary != "" {
@@ -574,24 +578,15 @@ func (t *telegram) jobNotice(ctx context.Context, m message, text string, r resu
 
 func (t *telegram) notice(ctx context.Context, chat, id int64, text string, r result) (int64, error) {
 	keys, formatted := r.Keyboard, r.HTML
-	summary := html.EscapeString(r.SessionSummary)
-	// Settings callbacks recognize editable menus by their regular message text.
-	if id == 0 && !strings.HasPrefix(text, settingsTitle) && !t.noRichSend.Load() {
+	summary := r.SessionSummary
+	if id == 0 && !r.RegularText && !t.noRichSend.Load() {
 		body := text
 		if !formatted {
 			body = html.EscapeString(body)
 		}
-		paragraph := func(s string) string {
-			return "<p>" + strings.ReplaceAll(s, "\n", "<br>") + "</p>"
-		}
+		body = "<p>" + strings.ReplaceAll(body, "\n", "<br>") + "</p>"
 		if summary != "" {
-			details, rest, _ := strings.Cut(body, "\n\n")
-			body = "<details open><summary>" + summary + "</summary>" + paragraph(details) + "</details>"
-			if rest != "" {
-				body += paragraph(rest)
-			}
-		} else {
-			body = paragraph(body)
+			body = richDetails(summary, "<p>Farzher was here.</p>") + body
 		}
 		args := map[string]any{"chat_id": chat, "rich_message": richContent{HTML: body}}
 		if len(keys) > 0 {
@@ -603,7 +598,7 @@ func (t *telegram) notice(ctx context.Context, chat, id int64, text string, r re
 		}
 	}
 	if summary != "" {
-		text = "<b>" + summary + "</b>\n" + text
+		text = html.EscapeString(summary) + "\n" + text
 	}
 	return t.sayFormat(ctx, chat, id, text, keys, formatted)
 }

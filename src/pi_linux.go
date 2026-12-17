@@ -662,7 +662,7 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 			}
 			if newline && len(line) >= len(prefix) && len(line) <= 256 {
 				if value, ok := strings.CutSuffix(strings.TrimSpace(line[len(prefix):]), "]]"); ok {
-					title = textPreview(value, 36, false)
+					title = activityTitle(value)
 					if prefix == answerMarker {
 						status(activityEvent{kind: answerTitle, step: activityStep{label: title}})
 					}
@@ -863,7 +863,7 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 				// Only message_end classifies this assistant message.
 				// A stage marker can be the whole text block, with no trailing newline.
 				if stage, ok := strings.CutSuffix(strings.TrimSpace(pending), "]]"); tools && ok && len(stage) >= len(marker) {
-					title = textPreview(stage[len(marker):], 36, false)
+					title = activityTitle(stage[len(marker):])
 					pending = ""
 				}
 				if e = emit(pending); e != nil {

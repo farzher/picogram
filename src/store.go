@@ -27,7 +27,7 @@ type job struct {
 }
 type result struct {
 	Notice          string
-	SessionSummary  string        `json:",omitempty"` // Collapses the first notice paragraph into a session bar.
+	SessionSummary  string        `json:",omitempty"`
 	ActivityPages   int           `json:",omitempty"`
 	ActivityText    string        `json:",omitempty"`
 	ActivityHTML    string        `json:",omitempty"`
@@ -40,6 +40,7 @@ type result struct {
 	editorText      string   // Private RPC command output, never delivered to Telegram.
 	Steered         bool     `json:",omitempty"`
 	Keyboard        keyboard `json:",omitempty"`
+	RegularText     bool     `json:",omitempty"` // Editable menus use sendMessage.
 	HTML            bool     `json:",omitempty"` // Gateway-authored notices only.
 }
 type answerRange struct {

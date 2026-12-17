@@ -273,23 +273,21 @@ func (g *gateway) control(j job, seq string) result {
 		}
 		return result{Notice: "Couldn’t open the session list. Try /sessions again."}
 	}
-	var summary string
+	r := result{HTML: true}
 	status := "Session unavailable."
 	keys := keyboard{{{"＋ New Session", "new"}, {"Sessions", "list"}}}
 	if e := optional(filepath.Join(user, "prefs.json"), &p); e == nil {
 		if p.Session == "" {
 			status = "Send a message or file to start a session."
 		} else if ref, e := readRef(filepath.Join(user, "refs"), p.Session); e == nil {
-			summary = ref.summary()
-			status = sessionCard(ref, p.Session)
+			r.setSession(ref)
+			status = settingsSummary(p.Model, p.Thinking)
 			keys = append(keys, settingsKeys()...)
 		}
 	}
-	if settings := settingsSummary(p.Model, p.Thinking); settings != "" {
-		status += "\n" + settings
-	}
 	status += "\n\n" + helpText + "\n\n<b>Picogram " + html.EscapeString(version) + "</b> · Lightweight pi.dev agent in Telegram"
-	return result{Notice: status, SessionSummary: summary, HTML: true, Keyboard: keys}
+	r.Notice, r.Keyboard = status, keys
+	return r
 }
 
 func (g *gateway) execute(task context.Context, dir string, j job, o *output) (result, error) {
