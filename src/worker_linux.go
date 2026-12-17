@@ -249,7 +249,10 @@ func (g *gateway) stopActive(user int64, seq string) bool {
 }
 
 func (g *gateway) control(j job, seq string) result {
-	cmd, _ := command(j.Message.Text)
+	if j.Busy {
+		return result{Notice: "That command needs an idle session. Try again once the current task finishes."}
+	}
+	cmd, arg := command(j.Message.Text)
 	if cmd == "/stop" {
 		if j.Stopped || g.stopActive(j.Message.From.ID, seq) {
 			return result{Notice: "Stop requested. Separate queued tasks are unchanged. External jobs may continue."}
@@ -258,6 +261,16 @@ func (g *gateway) control(j job, seq string) result {
 	}
 	user := g.userDir(j.Message.From.ID)
 	var p prefs
+	if cmd == "/sessions" || cmd == "/resume" {
+		if optional(filepath.Join(user, "prefs.json"), &p) == nil {
+			if r, err := sessionPicker(filepath.Join(user, "refs"), p.Session, arg); err == nil {
+				return r
+			} else if errors.Is(err, os.ErrNotExist) && p.Session == "" {
+				return result{Notice: "No sessions yet.", Keyboard: keyboard{}.add("＋ New Session", "new")}
+			}
+		}
+		return result{Notice: "Couldn’t open the session list. Try /sessions again."}
+	}
 	status := "Session unavailable."
 	keys := keyboard{{{"＋ New Session", "new"}, {"Sessions", "list"}}}
 	if e := optional(filepath.Join(user, "prefs.json"), &p); e == nil {
@@ -356,7 +369,7 @@ func (g *gateway) handle(ctx context.Context, lane int, dir string) error {
 			}
 		}
 		attempt, cancel := context.WithTimeout(ctx, 3*time.Second)
-		_, e := g.tg.notice(attempt, j.Message.Chat.ID, 0, r.Notice, r.Keyboard, r.HTML)
+		e := g.tg.jobNotice(attempt, j.Message, r.Notice, r)
 		cancel()
 		if permanent(e) {
 			log.Printf("control job %s: %v; retaining result", filepath.Base(dir), e)
@@ -843,13 +856,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 		}
 		if notice != "" {
 			e = retry(ctx, func() error {
-				id := j.Message.EditMenu
-				_, err := g.tg.notice(ctx, chat, id, notice, r.Keyboard, r.HTML)
-				var api apiError
-				if id != 0 && errors.As(err, &api) && api.missing {
-					_, err = g.tg.notice(ctx, chat, 0, notice, r.Keyboard, r.HTML)
-				}
-				return err
+				return g.tg.jobNotice(ctx, j.Message, notice, r)
 			})
 			if permanent(e) {
 				dead = true

@@ -396,8 +396,8 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			}
 			status(activityEvent{kind: continuing, usage: ref.Usage})
 		}
-		reply, e := pi.prompt(ctx, text, mime, image, ref.Usage, out, status, func(task context.Context, responses <-chan bool) error {
-			return g.steer(task, pi, filepath.Base(dir), responses)
+		reply, e := pi.prompt(ctx, text, mime, image, ref.Usage, out, status, func(task context.Context, responses <-chan record) error {
+			return g.steer(task, pi, filepath.Base(dir), responses, &p, savePrefs)
 		})
 		if e == nil && !reply.Failed && ctx.Err() == nil {
 			var refreshed bool

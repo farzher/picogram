@@ -21,7 +21,8 @@ type job struct {
 	Seen    time.Time
 	Message message
 	Stopped bool      `json:",omitempty"`
-	Steer   string    `json:",omitempty"` // Active task this text was addressed to.
+	Busy    bool      `json:",omitempty"` // Command cannot run alongside the active task.
+	Steer   string    `json:",omitempty"` // Active task this input was addressed to.
 	Album   []message `json:"-"`          // Assembled from durable adjacent jobs before execution.
 }
 type result struct {
@@ -183,10 +184,25 @@ func (g *gateway) receipt(u update) error {
 	worker, lane := g, -1
 	if m := u.Message; g.authorized(m) {
 		worker, lane = g.users[m.From.ID], 0
-		cmd, _ := command(m.Text)
+		cmd, arg := command(m.Text)
 		switch cmd {
-		case "/stop", "/status", "/start", "/help":
+		case "/stop", "/status", "/start", "/help", "/sessions":
 			worker, lane = g, 1
+		case "/resume":
+			if arg == "" {
+				worker, lane = g, 1
+			}
+		}
+		j := job{Update: u.ID, Seen: c.Seen, Message: *m}
+		if lane == 0 {
+			g.mu.Lock()
+			if worker.activePrompt && (liveSettings(cmd) || (cmd == "" && strings.TrimSpace(m.Text) != "" && m.Group == "" && m.inputFile().ID == "")) {
+				j.Steer = worker.activeSeq
+			} else if worker.activeSeq != "" && cmd != "" && cmd != "/queue" && cmd != "/q" {
+				j.Busy = true
+				worker, lane = g, 1
+			}
+			g.mu.Unlock()
 		}
 		c.Seq++
 		q := g.queue(lane)
@@ -194,16 +210,9 @@ func (g *gateway) receipt(u update) error {
 		if e := mkdir(tmp); e != nil {
 			return e
 		}
-		j := job{Update: u.ID, Seen: c.Seen, Message: *m}
 		if cmd == "/stop" {
 			// Don't wait behind a control worker blocked sending a Telegram reply.
 			j.Stopped = g.stopActive(m.From.ID, seqName(c.Seq))
-		} else if cmd == "" && strings.TrimSpace(m.Text) != "" && m.Group == "" && m.inputFile().ID == "" {
-			g.mu.Lock()
-			if worker.activePrompt {
-				j.Steer = worker.activeSeq
-			}
-			g.mu.Unlock()
 		}
 		if e := save(filepath.Join(tmp, "job.json"), j); e != nil {
 			return e

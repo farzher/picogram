@@ -95,6 +95,7 @@ type rpc struct {
 	seq          uint64
 	steeringMode string
 	steerPending bool
+	liveRequest  func(map[string]any) (record, error)
 }
 
 const telegramReplyGuide = "You're replying through Telegram. Use ordinary Markdown, not HTML or Telegram tags. Keep replies mobile-friendly. " +
@@ -475,6 +476,9 @@ func (p *rpc) event(notify func(string) error) (record, error) {
 }
 
 func (p *rpc) request(cmd map[string]any, notify func(string) error) (record, error) {
+	if p.liveRequest != nil {
+		return p.liveRequest(cmd)
+	}
 	p.seq++
 	id := fmt.Sprint(p.seq)
 	cmd["id"] = id
@@ -551,7 +555,7 @@ func modelFailure(detail string) string {
 	return reason
 }
 
-func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usage contextUsage, notify func(string) error, status func(activityEvent), steer func(context.Context, <-chan bool) error) (_ result, err error) {
+func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usage contextUsage, notify func(string) error, status func(activityEvent), steer func(context.Context, <-chan record) error) (_ result, err error) {
 	status(activityEvent{kind: contextUpdated, usage: usage})
 	const id = "prompt"
 	e := p.write(func(w io.Writer) error {
@@ -590,7 +594,7 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 	var providerFailure string
 	var editorText string
 	reply := result{Files: true}
-	var steerResponses chan bool
+	var steerResponses chan record
 	var stopSteering context.CancelFunc
 	var steerDone chan error
 	defer func() {
@@ -738,10 +742,10 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 				}
 			}
 		case "response":
-			if r.ID == steerID && steerResponses != nil {
+			if (r.ID == steerID || r.ID == settingsID) && steerResponses != nil {
 				select {
-				case steerResponses <- r.Success:
-					if r.Success {
+				case steerResponses <- r:
+					if r.ID == steerID && r.Success {
 						phase(steerAccepted)
 					}
 				default:
@@ -894,7 +898,7 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 		if started && !settled && steer != nil && stopSteering == nil {
 			var task context.Context
 			task, stopSteering = context.WithCancel(ctx)
-			steerResponses = make(chan bool, 1)
+			steerResponses = make(chan record, 1)
 			steerDone = make(chan error, 1)
 			go func() { steerDone <- steer(task, steerResponses) }()
 		}

@@ -566,6 +566,15 @@ func (t *telegram) sendRendered(ctx context.Context, chat, id int64, text, forma
 	return sent, e
 }
 
+func (t *telegram) jobNotice(ctx context.Context, m message, text string, r result) error {
+	_, err := t.notice(ctx, m.Chat.ID, m.EditMenu, text, r.Keyboard, r.HTML)
+	var api apiError
+	if m.EditMenu != 0 && errors.As(err, &api) && api.missing {
+		_, err = t.notice(ctx, m.Chat.ID, 0, text, r.Keyboard, r.HTML)
+	}
+	return err
+}
+
 func (t *telegram) notice(ctx context.Context, chat, id int64, text string, keys keyboard, formatted bool) (int64, error) {
 	// Settings callbacks recognize editable menus by their regular message text.
 	if id == 0 && !strings.HasPrefix(text, settingsTitle) && !t.noRichSend.Load() {
