@@ -295,18 +295,16 @@ func (t *telegram) registerMenu(ctx context.Context) {
 	}
 	commands := []menuCommand{
 		{"help", "Current session and commands"},
-		{"new", "Start a session"},
-		{"sessions", "Browse sessions"},
+		{"new", "Start fresh with an empty context"},
+		{"handoff", "Continue the same task in a fresh context"},
+		{"compact", "Summarize older messages to free up context"},
+		{"sessions", "Browse and switch sessions"},
 		{"resume", "Resume by ID"},
-		{"name", "Name and prioritize this session"},
-		{"unname", "Remove session name"},
-		{"compact", "Summarize earlier messages"},
-		{"handoff", "Continue in a fresh session"},
-		{"stop", "Stop current task"},
-		{"queue", "Queue a separate task"},
-		{"model", "Choose model"},
-		{"thinking", "Set thinking level"},
+		{"model", "Choose a model"},
+		{"thinking", "Adjust reasoning effort"},
 		{"update", "Update Picogram"},
+		{"stop", "Stop the current task"},
+		{"queue", "Queue a separate task"},
 	}
 	attempt, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()

@@ -262,12 +262,14 @@ func (g *gateway) control(j job, seq string) result {
 	user := g.userDir(j.Message.From.ID)
 	var p prefs
 	if cmd == "/sessions" || cmd == "/resume" {
-		if optional(filepath.Join(user, "prefs.json"), &p) == nil {
-			if r, err := sessionPicker(filepath.Join(user, "refs"), p.Session, arg); err == nil {
-				return r
-			} else if errors.Is(err, os.ErrNotExist) && p.Session == "" {
-				return result{Notice: "No sessions yet.", Keyboard: keyboard{}.add("＋ New Session", "new")}
-			}
+		if err := optional(filepath.Join(user, "prefs.json"), &p); err != nil {
+			log.Printf("session picker: cannot read preferences (%T)", err)
+		} else if r, err := sessionPicker(filepath.Join(user, "refs"), p.Session, arg); err == nil {
+			return r
+		} else if errors.Is(err, os.ErrNotExist) && p.Session == "" {
+			return result{Notice: "No sessions yet.", Keyboard: keyboard{}.add("＋ New Session", "new")}
+		} else {
+			log.Printf("session picker: cannot list refs: %v", err)
 		}
 		return result{Notice: "Couldn’t open the session list. Try /sessions again."}
 	}
@@ -277,19 +279,14 @@ func (g *gateway) control(j job, seq string) result {
 		if p.Session == "" {
 			status = "Send a message or file to start a session."
 		} else if ref, e := readRef(filepath.Join(user, "refs"), p.Session); e == nil {
-			status = sessionHeading(ref.caption(), p.Session) + ref.Usage.suffix()
+			status = sessionCard(ref, p.Session)
 			keys = append(keys, settingsKeys()...)
 		}
 	}
-	if p.Model != "" {
-		status += "\n<b>Model:</b> " + html.EscapeString(p.Model)
+	if settings := settingsSummary(p.Model, p.Thinking); settings != "" {
+		status += "\n" + settings
 	}
-	if p.Thinking != "" {
-		status += "\n<b>Thinking:</b> " + html.EscapeString(p.Thinking)
-	}
-	if cmd == "/start" || cmd == "/help" {
-		status = "<b>Picogram " + version + "</b> · Lightweight pi.dev agent in Telegram\n\n" + status + "\n\n" + helpText
-	}
+	status += "\n\n" + helpText + "\n<i>Picogram " + html.EscapeString(version) + "</i>"
 	return result{Notice: status, HTML: true, Keyboard: keys}
 }
 

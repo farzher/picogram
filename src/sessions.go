@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,17 +25,22 @@ type prefs struct {
 const settingsTitle = "Settings · "
 
 const helpText = `<b>Sessions</b>
-/new [prompt] · /sessions · /resume [id]
-/name [title] · /unname · /compact
-/handoff [instructions] — continue in a fresh session
-/model · /thinking
+/new — start fresh with an empty context
+<i>Tip: Start fresh when switching tasks or when context is around 30% full.</i>
+
+/handoff — continue the same task in a fresh context
+/compact — summarize older messages to free up context
+/sessions — browse and switch sessions
+
+<b>Settings</b>
+/model — choose a model
+/thinking — adjust reasoning effort
+/update — update Picogram
 
 <b>While Pi works</b>
-Send text to steer Pi after the current turn’s tools finish.
-/queue (or /q) — run separately
-/stop — cancel now, including pending Pi steering. External jobs may continue.
-
-/update — update Picogram after active replies finish.`
+Send a message to steer the current task.
+/q <i>task</i> — queue a separate task
+/stop — stop the current task`
 
 func (g *gateway) userDir(id int64) string {
 	return filepath.Join(g.path("users"), strconv.FormatInt(id, 10))
@@ -113,14 +119,6 @@ func (r sessionRef) caption() string {
 	return "New Session"
 }
 
-func sessionCaption(refs, id string) (string, error) {
-	if id == "" {
-		return "None yet", nil
-	}
-	ref, e := readRef(refs, id)
-	return ref.caption(), e
-}
-
 func sessionChoice(refs, arg string) (string, bool, error) {
 	arg = strings.ToLower(arg)
 	if !sessionPrefix.MatchString(arg) {
@@ -164,30 +162,25 @@ func (s sessionRow) before(other sessionRow) bool {
 func sessionPicker(refs, selected, after string) (result, error) {
 	const pageSize = 8
 	keys := keyboard{}.add("＋ New Session", "new")
-	title, e := sessionCaption(refs, selected)
-	if errors.Is(e, os.ErrNotExist) {
+	title := "None yet"
+	if selected != "" {
 		title = "Unavailable; select another session or start a new one"
-	} else if e != nil {
-		return result{}, e
 	}
-	intro := "Current session: " + title
 	if after != "" && !uuidPattern.MatchString(after) {
 		return result{Notice: "Open /sessions for the session picker."}, nil
 	}
 	cursor := sessionRow{id: after}
 	if after != "" {
-		cursor.sessionRef, e = readRef(refs, after)
-		if errors.Is(e, os.ErrNotExist) {
+		ref, e := readRef(refs, after)
+		if e != nil {
 			return result{Notice: "That page is no longer available. Open /sessions again."}, nil
 		}
-		if e != nil {
-			return result{}, e
-		}
+		cursor.sessionRef = ref
 	}
-	var scanErr error
+	skipped := 0
 	rows := make([]sessionRow, 0, pageSize+1)
-	e = scanNames(refs, func(n string) {
-		if scanErr != nil || !uuidPattern.MatchString(n) {
+	e := scanNames(refs, func(n string) {
+		if !uuidPattern.MatchString(n) {
 			return
 		}
 		ref, e := readRef(refs, n)
@@ -195,8 +188,14 @@ func sessionPicker(refs, selected, after string) (result, error) {
 			return
 		}
 		if e != nil {
-			scanErr = e
+			if skipped == 0 {
+				log.Printf("session picker: skipping unreadable ref %s (%T)", n[:8], e)
+			}
+			skipped++
 			return
+		}
+		if n == selected {
+			title = ref.caption()
 		}
 		row := sessionRow{id: n, sessionRef: ref}
 		// Hide abandoned new sessions, not conversations with missing usage.
@@ -219,8 +218,9 @@ func sessionPicker(refs, selected, after string) (result, error) {
 	if e != nil {
 		return result{}, e
 	}
-	if scanErr != nil {
-		return result{}, scanErr
+	intro := "Current session: " + title
+	if skipped > 0 {
+		intro += fmt.Sprintf("\nUnreadable sessions skipped: %d", skipped)
 	}
 	if len(rows) == 0 && after == "" {
 		return result{Notice: intro + "\nSend a message to begin, or tap New Session.", Keyboard: keys}, nil

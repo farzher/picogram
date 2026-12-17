@@ -86,7 +86,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 		}
 		return ok, storeRef(*ref)
 	}
-	sessionStatus := func(heading string) (result, error) {
+	sessionStatus := func() (result, error) {
 		// Ask Pi instead of guessing from settings: models can clamp thinking,
 		// and Pi resolves its own defaults, providers, and extensions.
 		check, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -111,7 +111,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 		if r.Notice == "" {
 			r.Notice = "<b>Model:</b> unavailable\n<b>Thinking:</b> unavailable\n\nTry /model."
 		}
-		r.Notice = heading + ref.Usage.suffix() + "\n\n" + r.Notice
+		r.Notice = sessionCard(ref, p.Session) + "\n" + r.Notice
 		r.HTML, r.Keyboard = true, settingsKeys()
 		return r, e
 	}
@@ -123,15 +123,14 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 		if id == "" || ambiguous {
 			return result{Notice: "No unique session matches that ID. Open /sessions and tap the session you want."}, nil
 		}
-		label, e := sessionCaption(refs, id)
-		if e != nil {
+		if _, e := readRef(refs, id); e != nil {
 			return result{}, diskError{e}
 		}
 		p.Session = id
 		if e := savePrefs(); e != nil {
 			return result{}, e
 		}
-		return sessionStatus(sessionHeading(label, id))
+		return sessionStatus()
 	}
 	switch cmd {
 	case "/new":
@@ -139,7 +138,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			return r, e
 		}
 		if arg == "" {
-			return sessionStatus("✨ <b>New Session</b>")
+			return sessionStatus()
 		}
 		m.Text = arg // Run the prompt without a separate startup or confirmation.
 	case "/resume", "/sessions":
@@ -224,7 +223,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			ref.Name = arg
 			note = "★ Prioritized in /sessions."
 		}
-		return result{Notice: sessionHeading(ref.caption(), p.Session) + "\n" + note, HTML: true, Keyboard: keyboard{}.add("Sessions", "list")}, storeRef(ref)
+		return result{Notice: sessionCard(ref, p.Session) + "\n" + note, HTML: true, Keyboard: keyboard{}.add("Sessions", "list")}, storeRef(ref)
 	}
 	if cmd == "/model" || cmd == "/thinking" {
 		return g.withPi(ctx, sessions, p.Session, func(pi *rpc) (result, error) {
@@ -544,8 +543,9 @@ func (p *rpc) contextUsage(out func(string) error) (contextUsage, bool) {
 	return stats.ContextUsage, true
 }
 
-func sessionHeading(label, id string) string {
-	return "✨ <b>" + html.EscapeString(label) + "</b> · <code>" + id[:8] + "</code>"
+func sessionCard(ref sessionRef, id string) string {
+	return "<blockquote><b>" + html.EscapeString(ref.caption()) + "</b>\n" +
+		"ID <code>" + id[:8] + "</code>" + ref.Usage.format(" · Cost <b>%s</b>", " · Context <b>%s</b>") + "</blockquote>"
 }
 
 func sessionNotice(s piState) string {
@@ -557,7 +557,18 @@ func sessionNotice(s piState) string {
 	if thinking == "" {
 		thinking = "unavailable"
 	}
-	return "<b>Model:</b> " + html.EscapeString(model) + "\n<b>Thinking:</b> " + html.EscapeString(thinking)
+	return settingsSummary(model, thinking)
+}
+
+func settingsSummary(model, thinking string) string {
+	var lines []string
+	if model != "" {
+		lines = append(lines, "Model <code>"+html.EscapeString(model)+"</code>")
+	}
+	if thinking != "" {
+		lines = append(lines, "Thinking <b>"+html.EscapeString(thinking)+"</b>")
+	}
+	return strings.Join(lines, "\n")
 }
 
 func safeName(name string) string {
