@@ -109,8 +109,9 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			return result{Notice: sessionNotice(s)}, nil
 		})
 		if r.Notice == "" {
-			r.Notice = "<b>Model:</b> unavailable\n<b>Thinking:</b> unavailable\n\nTry /model."
+			r.Notice = "Model unavailable · Try /model."
 		}
+		r.SessionSummary = ref.summary()
 		r.Notice = sessionCard(ref, p.Session) + "\n" + r.Notice
 		r.HTML, r.Keyboard = true, settingsKeys()
 		return r, e
@@ -223,7 +224,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			ref.Name = arg
 			note = "★ Prioritized in /sessions."
 		}
-		return result{Notice: sessionCard(ref, p.Session) + "\n" + note, HTML: true, Keyboard: keyboard{}.add("Sessions", "list")}, storeRef(ref)
+		return result{Notice: sessionCard(ref, p.Session) + "\n\n" + note, SessionSummary: ref.summary(), HTML: true, Keyboard: keyboard{}.add("Sessions", "list")}, storeRef(ref)
 	}
 	if cmd == "/model" || cmd == "/thinking" {
 		return g.withPi(ctx, sessions, p.Session, func(pi *rpc) (result, error) {
@@ -367,7 +368,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 		}
 		defer os.Remove(current)
 		if e := pi.prepare(&p, savePrefs, out); e != nil {
-			return result{Notice: "Pi could not restore model/thinking preferences. Check /model and /thinking.", Failed: true}, e
+			return result{Notice: "Pi could not restore your settings. Check /model.", Failed: true}, e
 		}
 		if e := pi.steerAll(out); e != nil {
 			return result{Notice: "Pi could not enable steering. Check the installed Pi version.", Failed: true}, e
@@ -543,9 +544,12 @@ func (p *rpc) contextUsage(out func(string) error) (contextUsage, bool) {
 	return stats.ContextUsage, true
 }
 
+func (ref sessionRef) summary() string {
+	return "Session" + ref.Usage.format(" · %s", " · %s context")
+}
+
 func sessionCard(ref sessionRef, id string) string {
-	return "<blockquote><b>" + html.EscapeString(ref.caption()) + "</b>\n" +
-		"ID <code>" + id[:8] + "</code>" + ref.Usage.format(" · Cost <b>%s</b>", " · Context <b>%s</b>") + "</blockquote>"
+	return "<b>" + html.EscapeString(ref.caption()) + "</b>\nID <code>" + id[:8] + "</code>"
 }
 
 func sessionNotice(s piState) string {
@@ -561,14 +565,14 @@ func sessionNotice(s piState) string {
 }
 
 func settingsSummary(model, thinking string) string {
-	var lines []string
-	if model != "" {
-		lines = append(lines, "Model <code>"+html.EscapeString(model)+"</code>")
+	if model == "" {
+		return ""
 	}
+	line := settingsTitle + "<code>" + html.EscapeString(model) + "</code>"
 	if thinking != "" {
-		lines = append(lines, "Thinking <b>"+html.EscapeString(thinking)+"</b>")
+		line += " · <b>" + html.EscapeString(thinking) + "</b>"
 	}
-	return strings.Join(lines, "\n")
+	return line
 }
 
 func safeName(name string) string {
@@ -660,19 +664,12 @@ func (p *rpc) apply(v prefs, out func(string) error) error {
 	return nil
 }
 
-func (v prefs) settingsNotice() result {
-	return result{Notice: settingsTitle + v.Model + "\nThinking: " + v.Thinking, Keyboard: settingsKeys()}
-}
-
 func (p *rpc) settings(cmd, arg string, v *prefs, persist func() error, out func(string) error) (result, error) {
-	if cmd == "/model" {
-		options, e := p.models(v.Provider, out)
-		if e != nil {
-			return result{}, e
-		}
-		if arg == "" {
-			return modelMenu(options, v), nil
-		}
+	options, e := p.models(v.Provider, out)
+	if e != nil {
+		return result{}, e
+	}
+	if cmd == "/model" && arg != "" {
 		i := slices.IndexFunc(options, func(m modelOption) bool {
 			return m.Provider+"/"+m.ID == arg || strings.EqualFold(arg, m.family())
 		})
@@ -690,26 +687,26 @@ func (p *rpc) settings(cmd, arg string, v *prefs, persist func() error, out func
 	if e != nil {
 		return result{}, e
 	}
-	if cmd == "/model" {
-		v.Thinking = s.ThinkingLevel
-		return v.settingsNotice(), persist()
-	}
 	var d struct{ Levels []string }
 	if e := p.query("get_available_thinking_levels", &d, out); e != nil {
 		return result{}, e
 	}
-	if arg == "" {
-		return thinkingMenu(d.Levels, s), nil
-	}
-	if slices.Contains(d.Levels, arg) {
+	if cmd == "/thinking" && arg != "" {
+		if !slices.Contains(d.Levels, arg) {
+			return modelMenu(options, d.Levels, s), nil
+		}
 		r, e := p.request(map[string]any{"type": "set_thinking_level", "level": arg}, out)
 		if e != nil {
 			return result{}, e
 		}
-		if r.Success {
-			v.Provider, v.Model, v.Thinking = s.Model.Provider, s.Model.ID, arg
-			return v.settingsNotice(), persist()
+		if !r.Success {
+			return modelMenu(options, d.Levels, s), nil
 		}
+		s.ThinkingLevel = arg
 	}
-	return result{Notice: "Not supported by this model. Use /thinking " + strings.Join(d.Levels, "|")}, nil
+	if arg != "" {
+		v.Provider, v.Model, v.Thinking = s.Model.Provider, s.Model.ID, s.ThinkingLevel
+		e = persist()
+	}
+	return modelMenu(options, d.Levels, s), e
 }

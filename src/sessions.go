@@ -22,7 +22,7 @@ type prefs struct {
 	Session, Provider, Model, Thinking string
 }
 
-const settingsTitle = "Settings · "
+const settingsTitle = "Model: "
 
 const helpText = `<b>Sessions</b>
 /new — start fresh with an empty context
@@ -30,11 +30,9 @@ const helpText = `<b>Sessions</b>
 
 /handoff — continue the same task in a fresh context
 /compact — summarize older messages to free up context
-/sessions — browse and switch sessions
 
 <b>Settings</b>
-/model — choose a model
-/thinking — adjust reasoning effort
+/model — choose a model and thinking level
 /update — update Picogram
 
 <b>While Pi works</b>

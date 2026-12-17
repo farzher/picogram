@@ -97,7 +97,7 @@ func (g *gateway) steer(ctx context.Context, p *rpc, target string, responses <-
 				return err
 			}
 			if err != nil {
-				r = result{Notice: "Couldn’t complete that settings command. Check /model or /thinking before retrying.", Failed: true}
+				r = result{Notice: "Couldn’t complete that settings command. Check /model before retrying.", Failed: true}
 			} else if changed {
 				r.Notice += "\nApplies to the next model call."
 			}

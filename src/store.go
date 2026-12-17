@@ -27,6 +27,7 @@ type job struct {
 }
 type result struct {
 	Notice          string
+	SessionSummary  string        `json:",omitempty"` // Collapses the first notice paragraph into a session bar.
 	ActivityPages   int           `json:",omitempty"`
 	ActivityText    string        `json:",omitempty"`
 	ActivityHTML    string        `json:",omitempty"`

@@ -8,7 +8,7 @@ import (
 )
 
 func settingsKeys() keyboard {
-	return keyboard{{{"Model", "m:"}, {"Thinking", "t:"}}}
+	return keyboard{}.add("Model & thinking", "m:")
 }
 
 type modelOption struct {
@@ -101,10 +101,7 @@ func (p *rpc) prepare(v *prefs, persist func() error, out func(string) error) er
 	return p.apply(*v, out)
 }
 
-func modelMenu(options []modelOption, v *prefs) result {
-	if len(options) == 0 {
-		return result{Notice: "No Sol or Astra models available. Check Pi's provider configuration."}
-	}
+func modelMenu(options []modelOption, levels []string, s piState) result {
 	var keys keyboard
 	for _, m := range options {
 		label := m.Name
@@ -112,31 +109,24 @@ func modelMenu(options []modelOption, v *prefs) result {
 			label = m.ID
 		}
 		label += " · " + m.Provider
-		if m.Provider == v.Provider && m.ID == v.Model {
+		if m.Provider == s.Model.Provider && m.ID == s.Model.ID {
 			label = "✓ " + label
 		}
 		keys = keys.add(label, "m:"+m.family())
 	}
-	keys = keys.add("Thinking ›", "t:")
-	return result{Notice: settingsTitle + "Model", Keyboard: keys}
-}
-
-func thinkingMenu(levels []string, s piState) result {
-	var keys keyboard
 	for i, level := range levels {
 		label := level
 		if level == s.ThinkingLevel {
 			label = "✓ " + label
 		}
-		if i%2 == 0 {
+		if i%3 == 0 {
 			keys = append(keys, []button{})
 		}
 		keys[len(keys)-1] = append(keys[len(keys)-1], button{label, "t:" + level})
 	}
-	keys = keys.add("Model ›", "m:")
-	notice := settingsTitle + "Thinking\n" + s.Model.ID + " · " + s.ThinkingLevel
-	if len(levels) == 0 {
-		notice = "This model has no adjustable thinking levels."
+	notice := sessionNotice(s)
+	if len(options) == 0 {
+		notice += "\nNo Sol or Astra models available. Check Pi’s provider configuration."
 	}
-	return result{Notice: notice, Keyboard: keys}
+	return result{Notice: notice, HTML: true, Keyboard: keys}
 }

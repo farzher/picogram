@@ -300,8 +300,7 @@ func (t *telegram) registerMenu(ctx context.Context) {
 		{"compact", "Summarize older messages to free up context"},
 		{"sessions", "Browse and switch sessions"},
 		{"resume", "Resume by ID"},
-		{"model", "Choose a model"},
-		{"thinking", "Adjust reasoning effort"},
+		{"model", "Choose a model and thinking level"},
 		{"update", "Update Picogram"},
 		{"stop", "Stop the current task"},
 		{"queue", "Queue a separate task"},
@@ -565,22 +564,35 @@ func (t *telegram) sendRendered(ctx context.Context, chat, id int64, text, forma
 }
 
 func (t *telegram) jobNotice(ctx context.Context, m message, text string, r result) error {
-	_, err := t.notice(ctx, m.Chat.ID, m.EditMenu, text, r.Keyboard, r.HTML)
+	_, err := t.notice(ctx, m.Chat.ID, m.EditMenu, text, r)
 	var api apiError
 	if m.EditMenu != 0 && errors.As(err, &api) && api.missing {
-		_, err = t.notice(ctx, m.Chat.ID, 0, text, r.Keyboard, r.HTML)
+		_, err = t.notice(ctx, m.Chat.ID, 0, text, r)
 	}
 	return err
 }
 
-func (t *telegram) notice(ctx context.Context, chat, id int64, text string, keys keyboard, formatted bool) (int64, error) {
+func (t *telegram) notice(ctx context.Context, chat, id int64, text string, r result) (int64, error) {
+	keys, formatted := r.Keyboard, r.HTML
+	summary := html.EscapeString(r.SessionSummary)
 	// Settings callbacks recognize editable menus by their regular message text.
 	if id == 0 && !strings.HasPrefix(text, settingsTitle) && !t.noRichSend.Load() {
 		body := text
 		if !formatted {
 			body = html.EscapeString(body)
 		}
-		body = "<p>" + strings.ReplaceAll(body, "\n", "<br>") + "</p>"
+		paragraph := func(s string) string {
+			return "<p>" + strings.ReplaceAll(s, "\n", "<br>") + "</p>"
+		}
+		if summary != "" {
+			details, rest, _ := strings.Cut(body, "\n\n")
+			body = "<details open><summary>" + summary + "</summary>" + paragraph(details) + "</details>"
+			if rest != "" {
+				body += paragraph(rest)
+			}
+		} else {
+			body = paragraph(body)
+		}
 		args := map[string]any{"chat_id": chat, "rich_message": richContent{HTML: body}}
 		if len(keys) > 0 {
 			args["reply_markup"] = map[string]keyboard{"inline_keyboard": keys}
@@ -589,6 +601,9 @@ func (t *telegram) notice(ctx context.Context, chat, id int64, text string, keys
 		if !richFallback(err, &t.noRichSend) {
 			return sent, err
 		}
+	}
+	if summary != "" {
+		text = "<b>" + summary + "</b>\n" + text
 	}
 	return t.sayFormat(ctx, chat, id, text, keys, formatted)
 }
