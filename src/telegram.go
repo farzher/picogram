@@ -351,20 +351,22 @@ func (t *telegram) draft(ctx context.Context, chat, id int64, text string, activ
 				"chat_id": chat, "draft_id": id, "rich_message": richContent{HTML: content},
 			}, nil)
 		}
+		// Budget for the activity above both progress and final answer drafts.
+		left := activity.richBudget()
+		if live {
+			left -= 2 // Sparkle and space.
+		}
+		if len(text) > left {
+			for i := range text {
+				if left <= 0 {
+					text = text[:i]
+					break
+				}
+				left--
+			}
+		}
 		var e error
 		if live {
-			// Keep streamed paragraphs in the feed. The completed disclosure
-			// supplies Telegram's full-width separator above the answer.
-			// Keep the preview within budget without advancing the saved page.
-			if left := activity.richBudget() - 2; len(text) > left {
-				for i := range text {
-					if left <= 0 {
-						text = text[:i]
-						break
-					}
-					left--
-				}
-			}
 			tail := telegramRichHTML(text)
 			e = tryActivitySparkle(&t.noRichSparkle, func(sparkle bool) error {
 				return send(activity.draftMarkup(true, sparkle) + tail)
@@ -448,6 +450,8 @@ func richReplyHTML(text string, activity activityPreview) string {
 			log = "<details><summary>" + html.EscapeString(activity.summary) + "</summary>" + log + "</details>"
 		}
 		formatted = log + formatted
+	} else if activity.summary != "" {
+		formatted = "<p><b>" + html.EscapeString(activity.summary) + "</b></p>" + formatted
 	}
 	return formatted
 }
@@ -455,6 +459,9 @@ func richReplyHTML(text string, activity activityPreview) string {
 func (a activityPreview) regular() (plain, formatted string) {
 	if a.summary == "" {
 		return a.plain, a.html
+	}
+	if a.plain == "" {
+		return a.summary, "<b>" + html.EscapeString(a.summary) + "</b>"
 	}
 	// Ordinary Telegram quotes cannot contain code entities.
 	return a.summary + "\n" + a.plain,
@@ -466,12 +473,12 @@ func (a activityPreview) richBudget() int {
 }
 
 func (a activityPreview) regularBudget() int {
-	if a.plain == "" {
+	if a.plain == "" && a.summary == "" {
 		return regularLimit
 	}
-	limit := regularLimit - telegramUnits(a.plain) - 2
-	if a.summary != "" {
-		limit -= telegramUnits(a.summary) + 1
+	limit := regularLimit - telegramUnits(a.plain) - telegramUnits(a.summary) - 2
+	if a.summary != "" && a.plain != "" {
+		limit-- // Newline between summary and activity.
 	}
 	return limit
 }

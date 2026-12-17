@@ -34,6 +34,7 @@ const (
 	retrying
 	steerAccepted
 	answering
+	answerTitle
 	answerComplete
 	turnStarted
 	gettingFiles
@@ -320,6 +321,12 @@ func (a *activityLog) live(now time.Time) activityPreview {
 		label += " · " + elapsed(d)
 	}
 	view := a.feed()
+	// A progress paragraph also enters answering. Only an explicit final
+	// title should close the feed and give the draft Telegram's native divider.
+	if a.phase == answering && a.title != "" && view.rich != "" && !ack && len(a.running) == 0 {
+		view.summary = a.summary(a.title)
+		return view
+	}
 	view.header = label + a.contextLabel
 	return view
 }

@@ -107,8 +107,8 @@ const telegramReplyGuide = "You're replying through Telegram. Use ordinary Markd
 	"On long tasks, briefly share a concrete discovery or change of plan before the next tool call when useful. Skip routine narration.\n" +
 	"Final reply format: If you used ANY tool for this request (including read-only checks or shell commands), you MUST start with a title line. " +
 	"Also include it for substantive answers without tools. Example for a disk investigation:\n" +
-	"[[activity: Found oversized backups]]\nBackups account for 12 of the 20 GB used.\n" +
-	"Keep the exact [[activity: ...]] format. Name the verified outcome or main finding, not the steps, in 2–5 past-tense words in the user's language. " +
+	"[[answer: Found oversized backups]]\nBackups account for 12 of the 20 GB used.\n" +
+	"Use [[answer: ...]] only for the final reply, never before a tool call or progress paragraph. Reserve [[activity: ...]] for stages. Name the verified outcome or main finding, not the steps, in 2–5 past-tense words in the user's language. " +
 	"No secrets or unverified claims. The title is hidden from the reply body. Lead the next line with the answer."
 
 func (g *gateway) startPi(sessionDir, id string) (*rpc, error) {
@@ -616,6 +616,7 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 		return notify(text)
 	}
 	const marker = "[[activity:"
+	const answerMarker = "[[answer:"
 	var pending, title string
 	// Pi can concatenate a stage marker directly onto a progress paragraph.
 	// Hold only a possible suffix until message_end confirms tool use.
@@ -646,15 +647,21 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 		}
 		line, rest, newline := strings.Cut(strings.TrimLeft(text, " \t\r\n"), "\n")
 		// Compare just the marker, not the title or the reply body.
-		n := min(len(line), len(marker))
-		if strings.EqualFold(line[:n], marker[:n]) {
+		for _, prefix := range []string{marker, answerMarker} {
+			n := min(len(line), len(prefix))
+			if !strings.EqualFold(line[:n], prefix[:n]) {
+				continue
+			}
 			if !newline && len(text) <= 256 {
 				pending = text
 				return nil
 			}
-			if newline && len(line) >= len(marker) && len(line) <= 256 {
-				if value, ok := strings.CutSuffix(strings.TrimSpace(line[len(marker):]), "]]"); ok {
+			if newline && len(line) >= len(prefix) && len(line) <= 256 {
+				if value, ok := strings.CutSuffix(strings.TrimSpace(line[len(prefix):]), "]]"); ok {
 					title = textPreview(value, 36, false)
+					if prefix == answerMarker {
+						status(activityEvent{kind: answerTitle, step: activityStep{label: title}})
+					}
 					body = true
 					return emitBody(rest)
 				}

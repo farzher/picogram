@@ -67,10 +67,10 @@ func (o *output) status(event activityEvent) {
 	a := &o.activity
 	a.mu.Lock()
 	switch event.kind {
-	case answerComplete:
+	case answerTitle, answerComplete:
 		a.stage, a.heading = "", ""
 		a.title = event.step.label
-		o.complete = o.answerStarted
+		o.complete = event.kind == answerComplete && o.answerStarted
 	case handoffDelta:
 		a.phase = preparingHandoff
 		o.handoffDraft.WriteString(event.step.label)
@@ -87,6 +87,7 @@ func (o *output) status(event activityEvent) {
 		o.advance("")
 		a.apply(event)
 	case progressParagraph:
+		a.title = ""
 		// Never move a completed reply or a page/edit already in flight.
 		if o.answerStarted && !o.complete && !o.answerFixed {
 			text, n, full, err := page(o.f, o.answerOffset, int64(o.size), activityDraftLimit-1, true)
@@ -539,10 +540,6 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 				offset, end, handoffSummary = span.Start, span.End, span.HandoffSummary
 				if handoffSummary != "" && p.Offset == 0 {
 					header = activityPreview{summary: handoffSummary, plain: span.HandoffText, rich: span.HandoffRich}
-					if header.plain == "" {
-						header.plain = "Kept the model and thinking settings. Use /resume to return to the original session."
-						header.rich = "<p>" + header.plain + "</p>"
-					}
 				}
 			}
 			if prior || finished || (o.answerStarted && (phase != preparingHandoff || len(answers) > 0)) {
@@ -727,7 +724,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 					sentAt := time.Now()
 					*nextDraft = sentAt.Add(draftInterval(view.text))
 					refreshAt = sentAt.Add(draftRefresh)
-					if view.activity.header != "" {
+					if view.activity.header != "" || view.activity.summary != "" {
 						// Tick on elapsed seconds, independent of Pi events and send latency.
 						refreshAt = started.Add(now.Sub(started).Truncate(time.Second) + time.Second)
 					}

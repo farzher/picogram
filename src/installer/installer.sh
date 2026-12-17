@@ -246,7 +246,7 @@ export default function (pi) {
       if (!messages.length || !ctx.model) return;
       const leaf = ctx.sessionManager.getLeafId();
       const instructions = args.trim();
-      let request = "write a prompt to continue in a fresh context";
+      let request = "write a prompt to continue in a fresh context. The next session has the same system prompt and project instructions, so don't repeat them. Return only the prompt itself, with no introduction or copy-paste instructions.";
       if (instructions) request += "\n\nAdditional instructions for the continuation prompt (do not perform the task now):\n" + instructions;
       const reasoning = pi.getThinkingLevel();
       const responses = ["openai-responses", "openai-codex-responses", "azure-openai-responses"].includes(ctx.model.api);
