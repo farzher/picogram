@@ -515,10 +515,13 @@ func regularReply(text string, activity activityPreview) (plain, formatted strin
 	return plain + "\n\n" + text, formatted + "\n\n" + telegramHTML(text), true
 }
 
-func (t *telegram) reply(ctx context.Context, chat, id int64, text string, tryRich bool, activity activityPreview) (int64, bool, error) {
+func (t *telegram) reply(ctx context.Context, chat, id int64, text string, tryRich bool, activity activityPreview, keys keyboard) (int64, bool, error) {
 	if tryRich {
 		if formatted := richReplyHTML(text, activity); formatted != "" {
 			args := map[string]any{"chat_id": chat, "rich_message": richContent{HTML: formatted}}
+			if len(keys) > 0 {
+				args["reply_markup"] = map[string]keyboard{"inline_keyboard": keys}
+			}
 			sent, e := t.sendOrEdit(ctx, "sendRichMessage", id, args)
 			var unavailable *atomic.Bool
 			if id == 0 {
@@ -533,10 +536,10 @@ func (t *telegram) reply(ctx context.Context, chat, id int64, text string, tryRi
 	if !fits {
 		return 0, false, apiError{code: 400}
 	}
-	sent, e := t.sendRendered(ctx, chat, id, plain, formatted)
+	sent, e := t.sendRendered(ctx, chat, id, plain, formatted, keys)
 	var api apiError
 	if id != 0 && errors.As(e, &api) && api.missing {
-		sent, e = t.sendRendered(ctx, chat, 0, plain, formatted)
+		sent, e = t.sendRendered(ctx, chat, 0, plain, formatted, keys)
 	}
 	return sent, false, e
 }
@@ -558,11 +561,11 @@ func tryActivitySparkle(disabled *atomic.Bool, send func(bool) error) error {
 	return err
 }
 
-func (t *telegram) sendRendered(ctx context.Context, chat, id int64, text, formatted string) (int64, error) {
-	sent, e := t.sayFormat(ctx, chat, id, formatted, nil, true)
+func (t *telegram) sendRendered(ctx context.Context, chat, id int64, text, formatted string, keys keyboard) (int64, error) {
+	sent, e := t.sayFormat(ctx, chat, id, formatted, keys, true)
 	var api apiError
 	if errors.As(e, &api) && api.markup {
-		return t.sayFormat(ctx, chat, id, text, nil, false)
+		return t.sayFormat(ctx, chat, id, text, keys, false)
 	}
 	return sent, e
 }
@@ -586,7 +589,7 @@ func (t *telegram) notice(ctx context.Context, chat, id int64, text string, r re
 		}
 		body = "<p>" + strings.ReplaceAll(body, "\n", "<br>") + "</p>"
 		if summary != "" {
-			body = richDetails(summary, "<p>Farzher was here.</p>") + body
+			body = "<p><b>" + html.EscapeString(summary) + "</b></p>" + body
 		}
 		args := map[string]any{"chat_id": chat, "rich_message": richContent{HTML: body}}
 		if len(keys) > 0 {

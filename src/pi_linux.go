@@ -555,6 +555,29 @@ func modelFailure(detail string) string {
 	return reason
 }
 
+const marker = "[[activity:"
+const answerMarker = "[[answer:"
+
+// Pi stores the same leading metadata line that arrives in streamed replies.
+func replyHeader(text string) (prefix, title, body string, partial bool) {
+	line, rest, newline := strings.Cut(strings.TrimLeft(text, " \t\r\n"), "\n")
+	for _, key := range []string{marker, answerMarker} {
+		n := min(len(line), len(key))
+		if !strings.EqualFold(line[:n], key[:n]) {
+			continue
+		}
+		if !newline && len(text) <= 256 {
+			return "", "", text, true
+		}
+		if newline && len(line) >= len(key) && len(line) <= 256 {
+			if value, ok := strings.CutSuffix(strings.TrimSpace(line[len(key):]), "]]"); ok {
+				return key, activityTitle(value), rest, false
+			}
+		}
+	}
+	return "", "", text, false
+}
+
 func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usage contextUsage, notify func(string) error, status func(activityEvent), steer func(context.Context, <-chan record) error) (_ result, err error) {
 	status(activityEvent{kind: contextUpdated, usage: usage})
 	const id = "prompt"
@@ -619,8 +642,6 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 		wroteText = true
 		return notify(text)
 	}
-	const marker = "[[activity:"
-	const answerMarker = "[[answer:"
 	var pending, title string
 	// Pi can concatenate a stage marker directly onto a progress paragraph.
 	// Hold only a possible suffix until message_end confirms tool use.
@@ -649,30 +670,19 @@ func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usa
 		if body {
 			return emitBody(text)
 		}
-		line, rest, newline := strings.Cut(strings.TrimLeft(text, " \t\r\n"), "\n")
-		// Compare just the marker, not the title or the reply body.
-		for _, prefix := range []string{marker, answerMarker} {
-			n := min(len(line), len(prefix))
-			if !strings.EqualFold(line[:n], prefix[:n]) {
-				continue
-			}
-			if !newline && len(text) <= 256 {
-				pending = text
-				return nil
-			}
-			if newline && len(line) >= len(prefix) && len(line) <= 256 {
-				if value, ok := strings.CutSuffix(strings.TrimSpace(line[len(prefix):]), "]]"); ok {
-					title = activityTitle(value)
-					if prefix == answerMarker {
-						status(activityEvent{kind: answerTitle, step: activityStep{label: title}})
-					}
-					body = true
-					return emitBody(rest)
-				}
+		prefix, label, rest, partial := replyHeader(text)
+		if partial {
+			pending = text
+			return nil
+		}
+		if prefix != "" {
+			title = label
+			if prefix == answerMarker {
+				status(activityEvent{kind: answerTitle, step: activityStep{label: title}})
 			}
 		}
 		body = true
-		return emitBody(text)
+		return emitBody(rest)
 	}
 	type thinkingBlock struct {
 		stream thinkingHeading

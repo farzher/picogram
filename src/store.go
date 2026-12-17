@@ -27,6 +27,8 @@ type job struct {
 }
 type result struct {
 	Notice          string
+	ResumedReply    string        `json:",omitempty"`
+	ResumeDetails   string        `json:",omitempty"`
 	SessionSummary  string        `json:",omitempty"`
 	ActivityPages   int           `json:",omitempty"`
 	ActivityText    string        `json:",omitempty"`
@@ -54,6 +56,7 @@ type answerRange struct {
 type progress struct {
 	Answer                          int `json:",omitempty"`
 	Offset, Message                 int64
+	ResumedOffset                   int64 `json:",omitempty"`
 	ActivityPages                   int   `json:",omitempty"`
 	ActivityMessage                 int64 `json:",omitempty"`
 	Rich                            bool  `json:",omitempty"`
@@ -112,7 +115,11 @@ func load(path string, v any) error {
 		return e
 	}
 	defer f.Close()
-	return json.NewDecoder(io.LimitReader(f, 128<<10)).Decode(v)
+	limit := int64(128 << 10)
+	if _, ok := v.(*result); ok {
+		limit = 4 << 20 // Delivery retries can include a full JSON-escaped reply.
+	}
+	return json.NewDecoder(io.LimitReader(f, limit)).Decode(v)
 }
 
 func optional(path string, v any) error {

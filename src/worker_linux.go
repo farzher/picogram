@@ -281,11 +281,14 @@ func (g *gateway) control(j job, seq string) result {
 			status = "Send a message or file to start a session."
 		} else if ref, e := readRef(filepath.Join(user, "refs"), p.Session); e == nil {
 			r.setSession(ref)
-			status = settingsSummary(p.Model, p.Thinking)
-			keys = append(keys, settingsKeys()...)
+			status = ""
+			keys = append(keys, settingsKeys(p.Model, p.Thinking)...)
 		}
 	}
-	status += "\n\n" + helpText + "\n\n<b>Picogram " + html.EscapeString(version) + "</b> · Lightweight pi.dev agent in Telegram"
+	if status != "" {
+		status += "\n\n"
+	}
+	status += helpText + "\n\n<b>Picogram " + html.EscapeString(version) + "</b> · Lightweight pi.dev agent in Telegram"
 	r.Notice, r.Keyboard = status, keys
 	return r
 }
@@ -633,7 +636,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 							// Keep the one-message draft layout when no page or log
 							// has already been committed. Checkpoint both together.
 							attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
-							_, _, err := g.tg.reply(attempt, chat, 0, body, !regular, activity)
+							_, _, err := g.tg.reply(attempt, chat, 0, body, !regular, activity, nil)
 							cancel()
 							if err == nil {
 								p.Offset += int64(n)
@@ -661,7 +664,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 						}
 						attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
 						tryRich := (overflow || finished) && p.ActivityMessage == 0 && !g.tg.noRichSend.Load()
-						id, _, err := g.tg.reply(attempt, chat, p.ActivityMessage, "", tryRich, activity)
+						id, _, err := g.tg.reply(attempt, chat, p.ActivityMessage, "", tryRich, activity, nil)
 						cancel()
 						if err != nil && !permanent(err) {
 							deferDelivery()
@@ -760,7 +763,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 					wakeAt, coalesce = notBefore, true
 				} else {
 					attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
-					id, rich, e := g.tg.reply(attempt, chat, p.Message, text, !regular, header)
+					id, rich, e := g.tg.reply(attempt, chat, p.Message, text, !regular, header, nil)
 					cancel()
 					if e == nil {
 						backoff, nextDelivery = time.Second, time.Time{}
@@ -848,7 +851,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 	}
 	if !dead && !p.Notified {
 		notice := r.Notice
-		if notice == "" && !p.HadText {
+		if notice == "" && !p.HadText && r.ResumedReply == "" {
 			notice = "Done."
 		}
 		if notice != "" {
@@ -866,6 +869,50 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 			p.Notified = true
 			if e = save(pp, p); e != nil {
 				return e
+			}
+		}
+	}
+	if !dead && r.ResumedReply != "" {
+		reply := strings.NewReader(r.ResumedReply)
+		regular := g.tg.noRichSend.Load()
+		for p.ResumedOffset < reply.Size() {
+			var header activityPreview
+			var keys keyboard
+			if p.ResumedOffset == 0 {
+				header.summary, header.plain = r.SessionSummary, r.ResumeDetails
+				if header.plain != "" {
+					header.rich = "<p>" + strings.ReplaceAll(html.EscapeString(header.plain), "\n", "<br>") + "</p>"
+				}
+				keys = r.Keyboard
+			}
+			limit := header.richBudget()
+			if regular {
+				limit = header.regularBudget()
+			}
+			text, n, _, err := page(reply, p.ResumedOffset, reply.Size(), limit, regular)
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(text) != "" {
+				err = retry(ctx, func() error {
+					_, _, err := g.tg.reply(ctx, chat, 0, text, !regular, header, keys)
+					return err
+				})
+				if !regular && richFallback(err, nil) {
+					regular = true
+					continue
+				}
+				if permanent(err) {
+					dead = true
+					break
+				}
+				if err != nil {
+					return err
+				}
+			}
+			p.ResumedOffset += int64(n)
+			if err := save(pp, p); err != nil {
+				return err
 			}
 		}
 	}

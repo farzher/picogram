@@ -7,8 +7,13 @@ import (
 	"strings"
 )
 
-func settingsKeys() keyboard {
-	return keyboard{}.add("Model & thinking", "m:")
+func settingsKeys(model, thinking string) keyboard {
+	if model == "" || model == "unknown" {
+		model = "Choose model"
+	} else if thinking != "" {
+		model += " · " + thinking
+	}
+	return keyboard{}.add(model, "m:")
 }
 
 type modelOption struct {
@@ -124,9 +129,9 @@ func modelMenu(options []modelOption, levels []string, s piState) result {
 		}
 		keys[len(keys)-1] = append(keys[len(keys)-1], button{label, "t:" + level})
 	}
-	notice := sessionNotice(s)
+	notice := "Model & thinking"
 	if len(options) == 0 {
-		notice += "\nNo Sol or Astra models available. Check Pi’s provider configuration."
+		notice = "No Sol or Astra models available. Check Pi’s provider configuration."
 	}
 	return result{Notice: notice, HTML: true, Keyboard: keys, RegularText: true}
 }

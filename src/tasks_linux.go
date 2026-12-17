@@ -86,7 +86,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 		}
 		return ok, storeRef(*ref)
 	}
-	sessionStatus := func() (result, error) {
+	sessionStatus := func(resuming bool) (result, error) {
 		// Ask Pi instead of guessing from settings: models can clamp thinking,
 		// and Pi resolves its own defaults, providers, and extensions.
 		check, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -106,17 +106,37 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			if _, e := refresh(pi, &ref); e != nil {
 				return result{}, e
 			}
-			return result{Notice: sessionNotice(s)}, nil
+			card := result{Keyboard: settingsKeys(s.Model.ID, s.ThinkingLevel)}
+			if resuming {
+				var last struct{ Text string }
+				if pi.query("get_last_assistant_text", &last, quiet) == nil {
+					_, title, body, _ := replyHeader(last.Text)
+					card.ResumedReply = strings.TrimSpace(body)
+					if card.ResumedReply != "" {
+						if title == "" {
+							title = "Resumed session"
+						}
+						card.SessionSummary = title + ref.Usage.suffix()
+						card.ResumeDetails = ref.caption()
+					}
+				}
+			}
+			return card, nil
 		})
-		if r.Notice == "" {
+		if len(r.Keyboard) == 0 {
+			r.Keyboard = settingsKeys("", "")
 			r.Notice = "Model unavailable · Try /model."
 		}
-		if cmd == "/new" {
-			r.Notice = "✨ <b>New Session</b> · 0%\n\n" + r.Notice
-		} else {
+		if !resuming {
+			r.Notice = strings.TrimSpace("✨ <b>New Session</b> · 0%\n\n" + r.Notice)
+		} else if r.ResumedReply == "" {
 			r.setSession(ref)
+			if r.Notice == "" {
+				r.Notice = "<b>" + html.EscapeString(r.SessionSummary) + "</b>"
+				r.SessionSummary = ""
+			}
 		}
-		r.HTML, r.Keyboard = true, settingsKeys()
+		r.HTML = true
 		return r, e
 	}
 	resume := func(arg string) (result, error) {
@@ -134,7 +154,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 		if e := savePrefs(); e != nil {
 			return result{}, e
 		}
-		return sessionStatus()
+		return sessionStatus(true)
 	}
 	switch cmd {
 	case "/new":
@@ -142,7 +162,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			return r, e
 		}
 		if arg == "" {
-			return sessionStatus()
+			return sessionStatus(false)
 		}
 		m.Text = arg // Run the prompt without a separate startup or confirmation.
 	case "/resume", "/sessions":
@@ -227,7 +247,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			ref.Name = arg
 			note = "★ Prioritized in /sessions."
 		}
-		r = result{Notice: settingsSummary(p.Model, p.Thinking) + "\n\n" + note, HTML: true, Keyboard: keyboard{}.add("Sessions", "list")}
+		r = result{Notice: note, HTML: true, Keyboard: keyboard{}.add("Sessions", "list")}
 		r.setSession(ref)
 		return r, storeRef(ref)
 	}
@@ -556,29 +576,6 @@ func (r *result) setSession(ref sessionRef) {
 	}
 }
 
-func sessionNotice(s piState) string {
-	model := "not selected"
-	if s.Model.ID != "" && s.Model.ID != "unknown" {
-		model = s.Model.ID
-	}
-	thinking := s.ThinkingLevel
-	if thinking == "" {
-		thinking = "unavailable"
-	}
-	return settingsSummary(model, thinking)
-}
-
-func settingsSummary(model, thinking string) string {
-	if model == "" {
-		return "Choose a model with /model."
-	}
-	line := "<code>" + html.EscapeString(model) + "</code>"
-	if thinking != "" {
-		line += " · <code>" + html.EscapeString(thinking) + "</code>"
-	}
-	return line
-}
-
 func safeName(name string) string {
 	name = filepath.Base(name)
 	var b strings.Builder
@@ -678,7 +675,7 @@ func (p *rpc) settings(cmd, arg string, v *prefs, persist func() error, out func
 			return m.Provider+"/"+m.ID == arg || strings.EqualFold(arg, m.family())
 		})
 		if i < 0 {
-			return result{Notice: "Choose the latest Sol or Astra with /model.", Keyboard: settingsKeys()}, nil
+			return result{Notice: "Choose the latest Sol or Astra with /model.", Keyboard: settingsKeys(v.Model, v.Thinking)}, nil
 		}
 		v.Provider, v.Model = options[i].Provider, options[i].ID
 	} else if arg != "" {
