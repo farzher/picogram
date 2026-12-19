@@ -209,10 +209,8 @@ func elapsed(d time.Duration) string {
 	return strings.ReplaceAll(strings.ReplaceAll(duration, "h", "h "), "m", "m ")
 }
 
-// Collapse the activity summary once the task settles.
+// Caller holds mu or owns the settled log.
 func (a *activityLog) completed(failureTitle string) activityPreview {
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	view := a.feed()
 	if view.plain != "" {
 		title := a.title

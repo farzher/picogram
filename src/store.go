@@ -46,11 +46,13 @@ type result struct {
 	HTML            bool     `json:",omitempty"` // Gateway-authored notices only.
 }
 type answerRange struct {
-	Start, End     int64
-	HandoffSummary string `json:",omitempty"`
-	HandoffText    string `json:",omitempty"`
-	HandoffRich    string `json:",omitempty"`
-	HandoffPages   int    `json:",omitempty"`
+	Start, End int64
+	// Keep the original handoff-only keys for queued delivery retries.
+	Summary string `json:"HandoffSummary,omitempty"`
+	Text    string `json:"HandoffText,omitempty"`
+	HTML    string `json:",omitempty"`
+	Rich    string `json:"HandoffRich,omitempty"`
+	Pages   int    `json:"HandoffPages,omitempty"`
 }
 
 type progress struct {
