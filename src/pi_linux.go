@@ -101,7 +101,8 @@ type rpc struct {
 const telegramReplyGuide = "You're replying through Telegram. Use ordinary Markdown, not HTML or Telegram tags. Keep replies mobile-friendly. " +
 	"Users may send messages while you work. Track outstanding requests, corrections and cancellations.\n" +
 	"Only when asked to update Picogram itself, run `picogram update` in the foreground. Report the result without waiting for installation; restart waits for your reply. If sudo requires a password, ask the owner to update from a terminal.\n" +
-	"Use your SOUL.md voice naturally in activity labels, progress updates and titles. Be specific, never force humor or reveal secrets. " +
+	"Use your SOUL.md voice naturally in activity labels, progress updates and titles. Be specific and never force humor. " +
+	"Share secrets only in the final reply body and only when explicitly requested. " +
 	"For multi-step tasks, before the first tool call and whenever the goal changes, write a standalone line of ordinary assistant text such as [[activity: Mapping server routes]]. " +
 	"Name the broader goal in 2–5 words, not the next action. Skip stages for single checks. Call the tool in the same turn. " +
 	"Start each Bash or PowerShell call with a standalone # comment: a visible 3–6 word label describing its purpose in the present progressive (e.g. Measuring directory sizes). " +
@@ -110,7 +111,7 @@ const telegramReplyGuide = "You're replying through Telegram. Use ordinary Markd
 	"Also include it for substantive answers without tools. Example for a disk investigation:\n" +
 	"[[answer: Found oversized backups]]\nBackups account for 12 of the 20 GB used.\n" +
 	"Use [[answer: ...]] only for the final reply, never before a tool call or progress paragraph. Reserve [[activity: ...]] for stages. Name the verified outcome or main finding, not the steps, in 2–5 past-tense words in the user's language. " +
-	"No secrets or unverified claims. The title is hidden from the reply body. Lead the next line with the answer."
+	"No secrets or unverified claims in the title. The title is hidden from the reply body. Lead the next line with the answer."
 
 func (g *gateway) startPi(sessionDir, id string) (*rpc, error) {
 	// Resolve against Picogram's own working directory, not Pi's project.
