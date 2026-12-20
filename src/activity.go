@@ -109,6 +109,9 @@ func (a *activityLog) apply(event activityEvent) {
 		a.acknowledgedUntil = now.Add(3 * time.Second)
 		return
 	case toolStarted:
+		if event.step.label == "" {
+			return // Hidden wrapper; its unmatched finish is ignored below.
+		}
 		a.stage = ""
 		a.append(event)
 		a.running = append(a.running, runningTool{
