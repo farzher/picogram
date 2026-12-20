@@ -305,6 +305,7 @@ func (t *telegram) registerMenu(ctx context.Context) {
 		{"sessions", "Browse and switch sessions"},
 		{"resume", "Resume by ID"},
 		{"model", "Choose a model and thinking level"},
+		{"usage", "Codex limits and reset times"},
 		{"update", "Update Picogram"},
 		{"stop", "Stop the current task"},
 		{"queue", "Queue a separate task"},
@@ -444,14 +445,23 @@ func richDetails(summary, body string) string {
 	return "<details><summary>" + html.EscapeString(summary) + "</summary>" + body + "</details>"
 }
 
+const resumeLabel = "Resume session"
+
+func richResumeLink(session string) string {
+	if session == "" {
+		return ""
+	}
+	return `<p><tg-button type="callback_data" style="link" data="s:` + html.EscapeString(session) + `">` + resumeLabel + `</tg-button></p>`
+}
+
 // Keep the answer draft and the saved rich reply in the same layout.
 func richReplyHTML(text string, activity activityPreview) string {
 	formatted := telegramRichHTML(text)
 	if formatted == "" && text != "" {
 		return ""
 	}
-	if activity.rich != "" {
-		log := activity.rich
+	if activity.rich != "" || activity.session != "" {
+		log := richResumeLink(activity.session) + activity.rich
 		if activity.summary != "" {
 			log = richDetails(activity.summary, log)
 		}
@@ -475,7 +485,11 @@ func (a activityPreview) regular() (plain, formatted string) {
 }
 
 func (a activityPreview) richBudget() int {
-	return richLimit - utf8.RuneCountInString(a.plain) - utf8.RuneCountInString(a.header) - utf8.RuneCountInString(a.summary)
+	limit := richLimit
+	if a.session != "" {
+		limit -= len(resumeLabel) + 1
+	}
+	return limit - utf8.RuneCountInString(a.plain) - utf8.RuneCountInString(a.header) - utf8.RuneCountInString(a.summary)
 }
 
 func (a activityPreview) regularBudget() int {
@@ -536,6 +550,9 @@ func (t *telegram) reply(ctx context.Context, chat, id int64, text string, tryRi
 			}
 		}
 	}
+	if activity.session != "" {
+		keys = keys.add(resumeLabel, "s:"+activity.session)
+	}
 	plain, formatted, fits := regularReply(text, activity)
 	if !fits {
 		return 0, false, apiError{code: 400}
@@ -592,7 +609,9 @@ func (t *telegram) notice(ctx context.Context, chat, id int64, text string, r re
 			body = html.EscapeString(body)
 		}
 		body = "<p>" + strings.ReplaceAll(body, "\n", "<br>") + "</p>"
-		if summary != "" {
+		if r.SessionDetails != "" {
+			body = richDetails(summary, richResumeLink(r.ResumeSession)+"<p>"+strings.ReplaceAll(r.SessionDetails, "\n", "<br>")+"</p>") + body
+		} else if summary != "" {
 			body = "<p><b>" + html.EscapeString(summary) + "</b></p>" + body
 		}
 		args := map[string]any{"chat_id": chat, "rich_message": richContent{HTML: body}}
@@ -604,7 +623,12 @@ func (t *telegram) notice(ctx context.Context, chat, id int64, text string, r re
 			return sent, err
 		}
 	}
-	if summary != "" {
+	if r.SessionDetails != "" {
+		if r.ResumeSession != "" {
+			keys = keys.add(resumeLabel, "s:"+r.ResumeSession)
+		}
+		text = "<blockquote expandable><b>" + html.EscapeString(summary) + "</b>\n" + r.SessionDetails + "</blockquote>\n" + text
+	} else if summary != "" {
 		text = html.EscapeString(summary) + "\n" + text
 	}
 	return t.sayFormat(ctx, chat, id, text, keys, formatted)

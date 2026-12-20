@@ -112,13 +112,13 @@ func (o *output) advance(title string) {
 		return
 	}
 	a := &o.activity
-	feed := a.completed(title)
+	feed := a.completed(title, o.answerStarted)
 	if title != "" && feed.summary == "" {
 		feed.summary = a.summary(title)
 	}
 	o.answers = append(o.answers, answerRange{
 		Start: o.answerOffset, End: int64(o.size), Pages: a.pages,
-		Summary: feed.summary, Text: feed.plain, HTML: feed.html, Rich: feed.rich,
+		Session: feed.session, Summary: feed.summary, Text: feed.plain, HTML: feed.html, Rich: feed.rich,
 	})
 	// Overflow page numbers stay monotonic across answers.
 	a.started = time.Now()
@@ -258,6 +258,9 @@ func (g *gateway) control(j job, seq string) result {
 		return result{Notice: "That command needs an idle session. Try again once the current task finishes."}
 	}
 	cmd, arg := command(j.Message.Text)
+	if cmd == "/usage" {
+		return result{HTML: true, Notice: g.quota.snapshot().notice()}
+	}
 	if cmd == "/stop" {
 		if j.Stopped || g.stopActive(j.Message.From.ID, seq) {
 			return result{Notice: "Stop requested. Separate queued tasks are unchanged. External jobs may continue."}
@@ -286,6 +289,11 @@ func (g *gateway) control(j job, seq string) result {
 			status = "Send a message or file to start a session."
 		} else if ref, e := readRef(filepath.Join(user, "refs"), p.Session); e == nil {
 			r.setSession(ref)
+			r.SessionDetails = html.EscapeString(ref.caption())
+			if n, prefix := ref.Usage.size(); ref.Usage.ContextWindow > 0 && (n > 0 || ref.Usage.Tokens != nil) {
+				r.SessionDetails += fmt.Sprintf("\nContext: %s%s / %s tokens", prefix, tokenCount(n), tokenCount(ref.Usage.ContextWindow))
+			}
+			r.ResumeSession = p.Session
 			status = ""
 			keys = append(keys, settingsKeys(p.Model, p.Thinking)...)
 		}
@@ -333,11 +341,11 @@ func (g *gateway) execute(task context.Context, dir string, j job, o *output) (r
 		r.failureTitle = "Failed"
 	}
 	o.activity.mu.Lock()
-	activity := o.activity.completed(r.failureTitle)
+	activity := o.activity.completed(r.failureTitle, o.answerStarted)
 	o.activity.mu.Unlock()
 	r.AnswerOffset, r.Answers = o.answerOffset, o.answers
 	r.ActivityText, r.ActivityHTML = activity.plain, activity.html
-	r.ActivityRich, r.ActivitySummary = activity.rich, activity.summary
+	r.ActivityRich, r.ActivitySummary, r.ActivitySession = activity.rich, activity.summary, activity.session
 	if e = o.f.Sync(); e != nil {
 		return r, e
 	}
@@ -542,7 +550,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 			var handoffDraft string
 			var started time.Time
 			pages := r.ActivityPages
-			activity := activityPreview{plain: r.ActivityText, html: r.ActivityHTML, rich: r.ActivityRich, summary: r.ActivitySummary}
+			activity := activityPreview{plain: r.ActivityText, html: r.ActivityHTML, rich: r.ActivityRich, summary: r.ActivitySummary, session: r.ActivitySession}
 			answers, offset := r.Answers, r.AnswerOffset
 			if !finished {
 				// Snapshot the feed and answer boundaries together.
@@ -568,7 +576,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 			if prior {
 				span := answers[p.Answer]
 				offset, end, pages = span.Start, span.End, span.Pages
-				activity = activityPreview{summary: span.Summary, plain: span.Text, html: span.HTML, rich: span.Rich}
+				activity = activityPreview{session: span.Session, summary: span.Summary, plain: span.Text, html: span.HTML, rich: span.Rich}
 			}
 			if answerDone || (o.answerStarted && (phase != preparingHandoff || len(answers) > 0)) {
 				limit := richLimit
@@ -889,6 +897,7 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 			var header activityPreview
 			var keys keyboard
 			if p.ResumedOffset == 0 {
+				header.session = r.ResumeSession
 				header.summary, header.plain = r.SessionSummary, r.ResumeDetails
 				if header.plain != "" {
 					header.rich = "<p>" + strings.ReplaceAll(html.EscapeString(header.plain), "\n", "<br>") + "</p>"

@@ -18,6 +18,14 @@ Updating is graceful. Run `picogram` for settings.
 
 Create your bot and get your token from [@BotFather](https://t.me/BotFather). 
 
+Expand a reply’s activity header and tap **Resume session** to switch back to that conversation at its latest state. This does not rerun the prompt or rewind the session.
+
+### Codex usage
+
+With Pi signed in to ChatGPT, `/usage` shows the remaining 5-hour and weekly allowances and when they reset. These limits are shared by everyone using the same Codex account. Picogram reads Pi’s login and checks ChatGPT on demand, caching results for up to a minute.
+
+🟡 marks 30% context used or 20% Codex allowance left. 🔴 marks 40% context used or 10% allowance left. Context warnings are reminders to start fresh, not hard limits.
+
 ### Personality and memory
 
 - `/var/lib/picogram/SOUL.md`

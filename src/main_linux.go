@@ -27,6 +27,7 @@ type shared struct {
 	timeout       time.Duration
 	users         map[int64]*gateway
 	tg            *telegram
+	quota         quotaCache
 	mu            sync.Mutex
 	cursor        cursor
 	evict         chan struct{} // Only the most recently parked Pi stays warm.

@@ -580,7 +580,7 @@ func replyHeader(text string) (prefix, title, body string, partial bool) {
 }
 
 func (p *rpc) prompt(ctx context.Context, text, mime string, image *os.File, usage contextUsage, notify func(string) error, status func(activityEvent), steer func(context.Context, <-chan record) error) (_ result, err error) {
-	status(activityEvent{kind: contextUpdated, usage: usage})
+	status(activityEvent{kind: contextUpdated, usage: usage, session: p.id})
 	const id = "prompt"
 	e := p.write(func(w io.Writer) error {
 		if e := ctx.Err(); e != nil {

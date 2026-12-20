@@ -29,7 +29,10 @@ type result struct {
 	Notice          string
 	ResumedReply    string        `json:",omitempty"`
 	ResumeDetails   string        `json:",omitempty"`
+	ResumeSession   string        `json:",omitempty"`
+	SessionDetails  string        `json:",omitempty"` // HTML inside the help dropdown.
 	SessionSummary  string        `json:",omitempty"`
+	ActivitySession string        `json:",omitempty"`
 	ActivityPages   int           `json:",omitempty"`
 	ActivityText    string        `json:",omitempty"`
 	ActivityHTML    string        `json:",omitempty"`
@@ -48,6 +51,7 @@ type result struct {
 type answerRange struct {
 	Start, End int64
 	// Keep the original handoff-only keys for queued delivery retries.
+	Session string `json:",omitempty"`
 	Summary string `json:"HandoffSummary,omitempty"`
 	Text    string `json:"HandoffText,omitempty"`
 	HTML    string `json:",omitempty"`
@@ -205,7 +209,7 @@ func (g *gateway) receipt(u update) error {
 		worker, lane = g.users[m.From.ID], 0
 		cmd, arg := command(m.Text)
 		switch cmd {
-		case "/stop", "/status", "/start", "/help", "/sessions":
+		case "/stop", "/status", "/start", "/help", "/sessions", "/usage":
 			worker, lane = g, 1
 		case "/resume":
 			if arg == "" {

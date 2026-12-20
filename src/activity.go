@@ -46,6 +46,7 @@ type activityEvent struct {
 	step    activityStep
 	callID  string
 	usage   contextUsage
+	session string
 	path    string
 	change  bool
 	success bool
@@ -78,6 +79,7 @@ type activityLog struct {
 	acknowledgedUntil time.Time
 	phase             activityKind
 	contextLabel      string
+	session           string
 	title             string
 	stage             string // Goal shown until the next tool or provider update.
 	heading           string // Latest short provider heading, retained between tools.
@@ -98,6 +100,9 @@ func (a *activityLog) apply(event activityEvent) {
 	now := time.Now()
 	switch event.kind {
 	case contextUpdated:
+		if event.session != "" {
+			a.session = event.session
+		}
 		a.contextLabel = event.usage.suffix()
 		return
 	case working, preparingTool:
@@ -213,9 +218,10 @@ func elapsed(d time.Duration) string {
 }
 
 // Caller holds mu or owns the settled log.
-func (a *activityLog) completed(failureTitle string) activityPreview {
+func (a *activityLog) completed(failureTitle string, hasAnswer bool) activityPreview {
 	view := a.feed()
-	if view.plain != "" {
+	if view.plain != "" || (hasAnswer && a.session != "") {
+		view.session = a.session
 		title := a.title
 		if strings.EqualFold(strings.TrimSuffix(title, "."), "Done") {
 			title = ""
@@ -343,6 +349,7 @@ type activityPreview struct {
 	rich        string // Native list blocks for rich messages.
 	header      string // Transient live status only.
 	summary     string // Title of the closed activity disclosure.
+	session     string // Resume target for saved answers only.
 }
 
 func (a activityPreview) draftPlain() string {

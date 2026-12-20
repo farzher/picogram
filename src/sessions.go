@@ -23,14 +23,18 @@ type prefs struct {
 	Session, Provider, Model, Thinking string
 }
 
-const helpText = `<b>Sessions</b>
-/new — start fresh with an empty context
-<i>Tip: Start fresh when switching tasks or when context is around 30% full.</i>
+const helpText = `<b>Keep context low</b>
+Less chat history means cheaper replies. Start a /new chat when you switch tasks or context passes <b>~25%</b>.
 
-/handoff — continue the same task in a fresh context
-/compact — summarize older messages to free up context
+Still on the same task? Use /handoff to continue in a fresh chat or /compact to summarize older messages.
 
-<b>Settings</b>
+<b>Choosing a model</b>
+<b>Sol</b> — best for long-running or high-context tasks.
+<b>Astra</b> — stronger at complex reasoning, but costs more.
+<b>Medium</b> thinking is best for most tasks.
+
+<b>Account &amp; settings</b>
+/usage — Codex limits and reset times
 /model — choose a model and thinking level
 /update — update Picogram
 

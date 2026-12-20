@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"time"
 )
@@ -26,6 +27,17 @@ func (u contextUsage) size() (int, string) {
 	return u.Estimate, "≈"
 }
 
+func warning(used, yellow, red int) string {
+	switch {
+	case used >= red:
+		return "🔴 "
+	case used >= yellow:
+		return "🟡 "
+	default:
+		return ""
+	}
+}
+
 func (u contextUsage) suffix() string {
 	var label string
 	if u.Cost > 0 {
@@ -38,23 +50,24 @@ func (u contextUsage) suffix() string {
 	if tokens <= 0 || u.ContextWindow <= 0 {
 		return label
 	}
-	pct := 100 * float64(tokens) / float64(u.ContextWindow)
-	return label + fmt.Sprintf(" · %s%.0f%%", prefix, max(1, pct))
+	pct := max(1, int(math.Round(100*float64(tokens)/float64(u.ContextWindow))))
+	return label + fmt.Sprintf(" · %s%s%d%%", warning(pct, 30, 40), prefix, pct)
+}
+
+func tokenCount(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }
 
 func compactReply(before int, usage contextUsage) string {
-	count := func(n int) string {
-		s := strconv.Itoa(n)
-		for i := len(s) - 3; i > 0; i -= 3 {
-			s = s[:i] + "," + s[i:]
-		}
-		return s
-	}
 	after, prefix := usage.size()
 	if before <= 0 || after <= 0 {
 		return "Earlier messages were summarized. Recent messages are unchanged."
 	}
-	body := fmt.Sprintf("**%s → %s%s tokens**", count(before), prefix, count(after))
+	body := fmt.Sprintf("**%s → %s%s tokens**", tokenCount(before), prefix, tokenCount(after))
 	if after < before {
 		body += fmt.Sprintf("\n\nContext reduced by **%.0f%%**.", 100*float64(before-after)/float64(before))
 	}

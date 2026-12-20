@@ -117,6 +117,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 							title = "Resumed session"
 						}
 						card.SessionSummary = title + ref.Usage.suffix()
+						card.ResumeSession = p.Session
 						card.ResumeDetails = ref.caption()
 					}
 				}
@@ -198,7 +199,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 			return r, diskError{e}
 		}
 		if cmd == "/compact" {
-			status(activityEvent{kind: contextUpdated, usage: ref.Usage})
+			status(activityEvent{kind: contextUpdated, usage: ref.Usage, session: p.Session})
 			return g.withPi(ctx, sessions, p.Session, func(pi *rpc) (result, error) {
 				if e := pi.prepare(&p, savePrefs, quiet); e != nil {
 					return result{}, e
@@ -267,7 +268,7 @@ func (g *gateway) perform(ctx context.Context, dir string, j job, out func(strin
 		if ref.Preview == "" {
 			return result{Notice: "No conversation to hand off. Send a message first."}, nil
 		}
-		status(activityEvent{kind: contextUpdated, usage: ref.Usage})
+		status(activityEvent{kind: contextUpdated, usage: ref.Usage, session: p.Session})
 		prepared, e := g.withPi(ctx, sessions, p.Session, func(pi *rpc) (result, error) {
 			if e := pi.prepare(&p, savePrefs, quiet); e != nil {
 				return result{}, e
