@@ -245,7 +245,9 @@ func activityTitle(text string) string {
 }
 
 func (a *activityLog) summary(title string) string {
-	if title != "" {
+	if title == "" {
+		title = "Worked for "
+	} else {
 		title += " · "
 	}
 	return title + elapsed(time.Since(a.started)) + a.contextLabel
