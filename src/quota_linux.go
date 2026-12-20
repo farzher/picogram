@@ -115,7 +115,7 @@ func (w quotaWindow) row(name string) string {
 	}
 	left := 100 - *w.Used
 	filled := (left + 5) / 10
-	bar := strings.Repeat("▰", filled) + strings.Repeat("▱", 10-filled)
+	bar := "<code>" + strings.Repeat("▰", filled) + strings.Repeat("▱", 10-filled) + "</code>"
 	return fmt.Sprintf("\n\n<b>%s</b> · %s%d%% left\n%s · Resets in %s", name, warning(*w.Used, 80, 90), left, bar, w.resetIn())
 }
 
