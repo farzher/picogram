@@ -101,7 +101,9 @@ func toolProgressArgs(d *json.Decoder) (args toolArgs) {
 func toolProgressStep(name string, args toolArgs) activityStep {
 	var label string
 	switch strings.ToLower(name) {
-	case "codemode":
+	case "picogram_image":
+		return activityStep{label: "Generating image"}
+	case "codemode", "functions.codemode":
 		// Pi reports the nested tool calls separately. Hide only the wrapper.
 		return activityStep{}
 	case "read":

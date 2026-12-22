@@ -20,6 +20,10 @@ Create your bot and get your token from [@BotFather](https://t.me/BotFather).
 
 Expand a reply’s activity header and tap **Resume session** to switch back to that conversation at its latest state. This does not rerun the prompt or rewind the session.
 
+### Image generation
+
+Ask Picogram to draw an image. It uses Pi’s existing ChatGPT login and saves the PNG for Telegram delivery. No separate API key is needed. This uses the Codex images endpoint, so availability and limits depend on your ChatGPT account.
+
 ### Codex usage
 
 With Pi signed in to ChatGPT, `/usage` shows the remaining 5-hour and weekly allowances and when they reset. These limits are shared by everyone using the same Codex account. Picogram reads Pi’s login and checks ChatGPT on demand, caching results for up to a minute.

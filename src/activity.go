@@ -3,6 +3,7 @@ package main
 import (
 	"html"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -95,8 +96,17 @@ type activityLog struct {
 	cachedLines       int
 }
 
+// Provider headings and assistant progress can repeat the hidden tool wrapper.
+var codemodeLabel = regexp.MustCompile("(?i)^[\\s*_`#-]*using\\s+[*_`]*(?:functions\\.)?codemode\\b")
+
 // The caller holds mu while updating the activity and answer boundary together.
 func (a *activityLog) apply(event activityEvent) {
+	switch event.kind {
+	case stageReceived, headingReceived, summaryReceived, toolStarted:
+		if codemodeLabel.MatchString(event.step.label) {
+			return
+		}
+	}
 	now := time.Now()
 	switch event.kind {
 	case contextUpdated:

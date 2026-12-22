@@ -234,9 +234,53 @@ install -m 0755 "$stage/setup" "$manager"
 # Loaded only by Picogram, not by the user's interactive Pi sessions.
 cat > "$stage/summaries.js" <<'JS'
 import { randomUUID } from "node:crypto";
+import { realpath, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Type } from "typebox";
 import { convertToLlm } from "@earendil-works/pi-coding-agent";
 
 export default function (pi) {
+  pi.registerTool({
+    name: "picogram_image",
+    label: "Generating image",
+    description: "Generate an image with ChatGPT and save it for automatic Telegram delivery.",
+    promptGuidelines: [
+      "For requests to draw or generate an image, use picogram_image unless the user requests SVG, code or another method. If it fails, explain the error instead of substituting a scripted drawing or another provider.",
+    ],
+    parameters: Type.Object({ prompt: Type.String({ minLength: 1 }) }),
+    async execute(callId, { prompt }, signal, onUpdate, ctx) {
+      const token = await ctx.modelRegistry.getApiKeyForProvider("openai-codex");
+      let account;
+      try {
+        const claims = JSON.parse(Buffer.from(token.split(".")[1], "base64url"));
+        account = claims["https://api.openai.com/auth"]?.chatgpt_account_id;
+      } catch {}
+      if (!account) throw new Error("Sign in to ChatGPT with /login openai-codex in Pi to generate images.");
+
+      const dir = await realpath(process.env.PICOGRAM_OUTPUT_DIR);
+      const response = await fetch("https://chatgpt.com/backend-api/codex/images/generations", {
+        method: "POST", redirect: "error", signal,
+        headers: {
+          Authorization: "Bearer " + token, "ChatGPT-Account-Id": account,
+          "Content-Type": "application/json", Accept: "application/json", originator: "pi",
+        },
+        body: JSON.stringify({ model: "gpt-image-2", prompt, background: "auto", quality: "auto", size: "auto" }),
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error("ChatGPT image generation failed (HTTP " + response.status + ").");
+      }
+      const data = (await response.json()).data?.[0]?.b64_json;
+      if (typeof data !== "string" || !data.startsWith("iVBORw0KGgo")) {
+        throw new Error("ChatGPT returned no PNG image.");
+      }
+      signal?.throwIfAborted();
+      const name = "image-" + randomUUID().slice(0, 8) + ".png";
+      await writeFile(join(dir, name), data, { encoding: "base64", flag: "wx", mode: 0o600 });
+      return { content: [{ type: "text", text: name + " saved for Telegram delivery." }], details: { name } };
+    },
+  });
+
   // Generate without running tools or adding a user/assistant turn. Picogram
   // owns session selection and submits the editor text to a fresh Pi process.
   pi.registerCommand("picogram-handoff", {

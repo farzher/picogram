@@ -92,7 +92,14 @@ func (o *output) status(event activityEvent) {
 		if o.answerStarted && !o.complete && !o.answerFixed {
 			text, n, full, err := page(o.f, o.answerOffset, int64(o.size), activityDraftLimit-1, true)
 			if err == nil && !full {
-				a.append(activityEvent{kind: progressParagraph, step: activityStep{label: strings.TrimSpace(text)}})
+				text = strings.TrimSpace(text)
+				if codemodeLabel.MatchString(text) {
+					_, text, _ = strings.Cut(text, "\n")
+					text = strings.TrimSpace(text)
+				}
+				if text != "" {
+					a.append(activityEvent{kind: progressParagraph, step: activityStep{label: text}})
+				}
 				o.answerOffset += int64(n)
 				o.answerStarted = false
 			}

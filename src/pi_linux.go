@@ -104,7 +104,7 @@ const telegramReplyGuide = "You're replying through Telegram. Use ordinary Markd
 	"Use your SOUL.md voice naturally in activity labels, progress updates and titles. Be specific and never force humor. " +
 	"Share secrets only in the final reply body and only when explicitly requested. " +
 	"For multi-step tasks, before the first tool call and whenever the goal changes, write a standalone line of ordinary assistant text such as [[activity: Mapping server routes]]. " +
-	"Name the broader goal in 2–5 words, not the next action. Skip stages for single checks. Call the tool in the same turn. " +
+	"Name the broader goal in 2–5 words, not the next action. Never narrate using codemode. Skip stages for single checks. Call the tool in the same turn. " +
 	"Start each Bash or PowerShell call with a standalone # comment: a visible 3–6 word label describing its purpose in the present progressive (e.g. Measuring directory sizes). " +
 	"On long tasks, briefly share a concrete discovery or change of plan before the next tool call when useful. Skip routine narration.\n" +
 	"Final reply format: If you used ANY tool for this request (including read-only checks or shell commands), you MUST start with a title line. " +
