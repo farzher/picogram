@@ -132,17 +132,17 @@ func (g *gateway) startPi(sessionDir, id string) (*rpc, error) {
 		"Picogram validates after this reply and confirms the switch for the next message."
 	args := []string{"--mode", "rpc", "--session-dir", sessionDir, "--session-id", id,
 		"--extension", "/usr/local/libexec/picogram/summaries.js", "--append-system-prompt", guide}
-	for _, path := range []string{memory, soul} {
-		if _, err := os.Stat(path); err == nil {
-			header := "Contents of " + path + ":"
-			if path == soul {
-				header = path + " defines your personality. Edit it only when explicitly asked. " +
-					"Use the same voice for technical work as for casual conversation, including activity labels, updates, titles and final replies:"
-			}
-			args = append(args, "--append-system-prompt", header, "--append-system-prompt", path)
-		} else if !os.IsNotExist(err) {
-			return nil, err
-		}
+	if _, err := os.Stat(memory); err == nil {
+		args = append(args, "--append-system-prompt", "Contents of "+memory+":", "--append-system-prompt", memory)
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	soulText, err := os.ReadFile(soul)
+	hasSoul := err == nil && len(bytes.TrimSpace(bytes.TrimPrefix(soulText, []byte("\uFEFF")))) > 0
+	if hasSoul {
+		header := soul + " defines your personality. Edit it only when explicitly asked. " +
+			"Use the same voice for technical work as for casual conversation, including activity labels, updates, titles and final replies:"
+		args = append(args, "--append-system-prompt", header, "--append-system-prompt", soul)
 	}
 	readIn, in, e := os.Pipe()
 	if e != nil {
@@ -176,11 +176,14 @@ func (g *gateway) startPi(sessionDir, id string) (*rpc, error) {
 	for _, v := range env {
 		key, _, _ := strings.Cut(v, "=")
 		switch key {
-		case "CREDENTIALS_DIRECTORY", "TELEGRAM_BOT_TOKEN", "PICOGRAM_OUTPUT_DIR", "GOMEMLIMIT", "GOMAXPROCS", "GOGC":
+		case "CREDENTIALS_DIRECTORY", "TELEGRAM_BOT_TOKEN", "PICOGRAM_OUTPUT_DIR", "PICOGRAM_HAS_SOUL", "GOMEMLIMIT", "GOMAXPROCS", "GOGC":
 			// The credential and Go heap controls belong to the gateway, not Pi or its tools.
 		default:
 			cmd.Env = append(cmd.Env, v)
 		}
+	}
+	if hasSoul {
+		cmd.Env = append(cmd.Env, "PICOGRAM_HAS_SOUL=1")
 	}
 	cmd.Env = append(cmd.Env, "PICOGRAM_OUTPUT_DIR="+files)
 	// nil stderr goes to /dev/null (extensions can print credentials).
@@ -332,6 +335,8 @@ func (g *gateway) finishPi(p *rpc) (exit error, fatal error) {
 	return exit, nil
 }
 
+var soulFallbackWarning sync.Once
+
 type record struct {
 	Type, ID, Method, Text string
 	Success, Aborted       bool
@@ -425,7 +430,8 @@ func (p *rpc) read() (record, error) {
 		}
 		var wire struct {
 			record
-			Message json.RawMessage
+			Message   json.RawMessage
+			StatusKey string
 		}
 		if json.Unmarshal(line, &wire) != nil {
 			return record{}, errors.New("invalid Pi RPC record")
@@ -451,6 +457,12 @@ func (p *rpc) read() (record, error) {
 				wire.Cost = m.Usage.Cost.Total
 			}
 		case "extension_ui_request":
+			if wire.Method == "setStatus" && wire.StatusKey == "picogram-soul-fallback" {
+				soulFallbackWarning.Do(func() {
+					log.Print("Unrecognized Pi prompt opening; kept Pi's default identity with SOUL.md appended")
+				})
+				continue
+			}
 			_ = json.Unmarshal(wire.Message, &wire.Notice)
 		}
 		return wire.record, nil

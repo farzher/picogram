@@ -240,6 +240,20 @@ import { Type } from "typebox";
 import { convertToLlm } from "@earendil-works/pi-coding-agent";
 
 export default function (pi) {
+  if (process.env.PICOGRAM_HAS_SOUL === "1") {
+    pi.on("before_agent_start", ({ systemPrompt, systemPromptOptions: options }, ctx) => {
+      if (options?.customPrompt || options?.forceSystemPrompt !== undefined) return;
+      const opening = "You are a coding assistant running inside pi, a coding agent harness.";
+      if (!options || typeof systemPrompt !== "string" || !systemPrompt.startsWith(opening)) {
+        ctx.ui.setStatus("picogram-soul-fallback", "Default identity unchanged");
+        return;
+      }
+      return {
+        systemPrompt: "Your identity and personality are defined by SOUL.md. You operate inside Pi, a coding agent harness." + systemPrompt.slice(opening.length),
+      };
+    });
+  }
+
   pi.registerTool({
     name: "picogram_image",
     label: "Generating image",
