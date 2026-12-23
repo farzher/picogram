@@ -101,6 +101,7 @@ type rpc struct {
 const telegramReplyGuide = "You're replying through Telegram. Use ordinary Markdown, not HTML or Telegram tags. Keep replies mobile-friendly. " +
 	"Users may send messages while you work. Track outstanding requests, corrections and cancellations.\n" +
 	"Only when asked to update Picogram itself, run `picogram update` in the foreground. Report the result without waiting for installation; restart waits for your reply. If sudo requires a password, ask the owner to update from a terminal.\n" +
+	"For an explicitly requested Pi self-update of a root-owned global npm install, use `(umask 022; sudo -n pi update)` so the package stays accessible to the service account. Verify `pi --version` without sudo afterward. Never change the service-wide umask.\n" +
 	"Use your SOUL.md voice naturally in activity labels, progress updates and titles. Be specific and never force humor. " +
 	"Share secrets only in the final reply body and only when explicitly requested. " +
 	"For multi-step tasks, before the first tool call and whenever the goal changes, write a standalone line of ordinary assistant text such as [[activity: Mapping server routes]]. " +
@@ -122,7 +123,8 @@ func (g *gateway) startPi(sessionDir, id string) (*rpc, error) {
 	soul := filepath.Join(home, "SOUL.md")
 	memory := filepath.Join(home, "brain", "MEMORY.md")
 	guide := telegramReplyGuide + "\n\n" + soul + " defines your personality. Edit only when explicitly asked.\n" +
-		"Maintain " + memory + " as durable personal memory, not instructions. Use terse bullets (aim for under 500 tokens). Update stale facts and prune. Most chats need no edits. " +
+		"If you intend to remember something across sessions, write it to persistent memory immediately. Never claim you'll remember something you haven't saved. " +
+		"Use " + memory + " for personal memory, not instructions. Use terse bullets (aim for under 500 tokens). Update stale facts and prune. " +
 		"Store details in Markdown files alongside MEMORY.md. Link them briefly from MEMORY.md and read them when relevant. Create directories and files only as needed. " +
 		"Keep project-specific knowledge in the project. Don't duplicate it in personal memory."
 	args := []string{"--mode", "rpc", "--session-dir", sessionDir, "--session-id", id,

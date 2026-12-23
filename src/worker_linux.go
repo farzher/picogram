@@ -119,7 +119,7 @@ func (o *output) advance(title string) {
 		return
 	}
 	a := &o.activity
-	feed := a.completed(title, o.answerStarted)
+	feed := a.completed(title)
 	if title != "" && feed.summary == "" {
 		feed.summary = a.summary(title)
 	}
@@ -334,6 +334,10 @@ func (g *gateway) execute(task context.Context, dir string, j job, o *output) (r
 	} else if e != nil {
 		// Some provider and extension diagnostics include secrets; keep logs and notices generic.
 		log.Printf("job %s: Pi or RPC failure (%T)", filepath.Base(dir), e)
+		var pathErr *os.PathError
+		if r.Notice == "" && errors.As(e, &pathErr) && pathErr.Op == "fork/exec" && pathErr.Path == g.pi && errors.Is(e, os.ErrPermission) {
+			r.Notice = "Permission denied starting Pi. Check that the Picogram service user can run pi --version without sudo. A root-only Pi installation can cause this after an update."
+		}
 		if r.Notice == "" {
 			r.Notice = "Pi did not finish cleanly. Check the Pi executable, RPC version, model and session before resubmitting."
 		}
@@ -348,7 +352,7 @@ func (g *gateway) execute(task context.Context, dir string, j job, o *output) (r
 		r.failureTitle = "Failed"
 	}
 	o.activity.mu.Lock()
-	activity := o.activity.completed(r.failureTitle, o.answerStarted)
+	activity := o.activity.completed(r.failureTitle)
 	o.activity.mu.Unlock()
 	r.AnswerOffset, r.Answers = o.answerOffset, o.answers
 	r.ActivityText, r.ActivityHTML = activity.plain, activity.html

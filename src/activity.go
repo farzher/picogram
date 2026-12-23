@@ -228,9 +228,9 @@ func elapsed(d time.Duration) string {
 }
 
 // Caller holds mu or owns the settled log.
-func (a *activityLog) completed(failureTitle string, hasAnswer bool) activityPreview {
+func (a *activityLog) completed(failureTitle string) activityPreview {
 	view := a.feed()
-	if view.plain != "" || (hasAnswer && a.session != "") {
+	if view.plain != "" {
 		view.session = a.session
 		title := a.title
 		if strings.EqualFold(strings.TrimSuffix(title, "."), "Done") {
