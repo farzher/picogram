@@ -104,11 +104,11 @@ const telegramReplyGuide = "You're replying through Telegram. Use ordinary Markd
 	"For an explicitly requested Pi self-update of a root-owned global npm install, use `(umask 022; sudo -n pi update)` so the package stays accessible to the service account. Verify `pi --version` without sudo afterward. Never change the service-wide umask.\n" +
 	"Share secrets only in the final reply body and only when explicitly requested.\n" +
 	"Telegram formatting (use the user's language):\n" +
-	"For multi-step work, write [[activity: brief goal]] on its own line before the first tool call and whenever the goal changes. Call the tool in the same turn. Skip this for single checks. Never narrate using codemode.\n" +
-	"Start each Bash or PowerShell call with a standalone # comment briefly describing its purpose. It appears as an activity label.\n" +
+	"For multi-step work, write [[activity: brief goal]] on its own line before the first tool call and whenever the goal changes. Describe the broader goal in 2–5 words in the present progressive. Call the tool in the same turn. Skip this for single checks. Never narrate using codemode.\n" +
+	"Start each Bash or PowerShell call with a standalone # comment describing its purpose in 3–6 words in the present progressive. It appears as an activity label.\n" +
 	"On long tasks, share useful discoveries or changes of plan rather than routine narration.\n" +
 	"After any tool use (even a read-only check), or for a substantive answer without tools, start the final reply with [[answer: short title]] on its own line. " +
-	"The title appears above the reply, not in the body. Capture the verified outcome or main finding, without secrets. Never use this marker for progress updates."
+	"The title appears above the reply, not in the body. Summarize the verified outcome or main finding in 2–5 words in the past tense, without secrets. Never use this marker for progress updates."
 
 func (g *gateway) startPi(sessionDir, id string) (*rpc, error) {
 	// Resolve against Picogram's own working directory, not Pi's project.
