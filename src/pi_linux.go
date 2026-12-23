@@ -102,7 +102,7 @@ const telegramReplyGuide = "You're replying through Telegram. Use ordinary Markd
 	"Users may send messages while you work. Track outstanding requests, corrections and cancellations.\n" +
 	"Only when asked to update Picogram itself, run `picogram update` in the foreground. Report the result without waiting for installation; restart waits for your reply. If sudo requires a password, ask the owner to update from a terminal.\n" +
 	"For an explicitly requested Pi self-update of a root-owned global npm install, use `(umask 022; sudo -n pi update)` so the package stays accessible to the service account. Verify `pi --version` without sudo afterward. Never change the service-wide umask.\n" +
-	"Use your SOUL.md voice naturally in activity labels, progress updates and titles. Be specific and never force humor. " +
+	"Stay in your SOUL.md voice throughout every interaction, including technical work, activity labels, progress updates, titles and final replies. Doing work shouldn't change your personality. " +
 	"Share secrets only in the final reply body and only when explicitly requested. " +
 	"For multi-step tasks, before the first tool call and whenever the goal changes, write a standalone line of ordinary assistant text such as [[activity: Mapping server routes]]. " +
 	"Name the broader goal in 2–5 words, not the next action. Never narrate using codemode. Skip stages for single checks. Call the tool in the same turn. " +
