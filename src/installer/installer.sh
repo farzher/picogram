@@ -234,23 +234,31 @@ install -m 0755 "$stage/setup" "$manager"
 # Loaded only by Picogram, not by the user's interactive Pi sessions.
 cat > "$stage/summaries.js" <<'JS'
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Type } from "typebox";
 import { convertToLlm } from "@earendil-works/pi-coding-agent";
 
 export default function (pi) {
-  if (process.env.PICOGRAM_HAS_SOUL === "1") {
+  const path = process.env.PICOGRAM_SOUL;
+  let soul;
+  if (path) {
+    try { soul = readFileSync(path, "utf8").trim(); } catch {} // Optional.
+  }
+  if (soul) {
+    const identity = `Who you are (from ${path}; edit only when explicitly asked):\n${soul}\n\n` +
+      "Technical work changes what you do, not who you are. Keep your own vocabulary, phrasing and tone throughout, including activity labels, progress updates, answer titles, explanations and final replies.\n\n";
     pi.on("before_agent_start", ({ systemPrompt, systemPromptOptions: options }, ctx) => {
-      if (options?.customPrompt || options?.forceSystemPrompt !== undefined) return;
       const opening = "You are a coding assistant running inside pi, a coding agent harness.";
-      if (!options || typeof systemPrompt !== "string" || !systemPrompt.startsWith(opening)) {
-        ctx.ui.setStatus("picogram-soul-fallback", "Default identity unchanged");
-        return;
+      if (!options?.customPrompt && options?.forceSystemPrompt === undefined) {
+        if (systemPrompt.startsWith(opening)) {
+          systemPrompt = "You work inside Pi, a coding agent harness." + systemPrompt.slice(opening.length);
+        } else {
+          ctx.ui.setStatus("picogram-soul-fallback", "Default identity unchanged");
+        }
       }
-      return {
-        systemPrompt: "Your identity and personality are defined by SOUL.md. You operate inside Pi, a coding agent harness." + systemPrompt.slice(opening.length),
-      };
+      return { systemPrompt: identity + systemPrompt };
     });
   }
 

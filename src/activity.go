@@ -82,7 +82,7 @@ type activityLog struct {
 	contextLabel      string
 	session           string
 	title             string
-	stage             string // Goal shown until the next tool or provider update.
+	stage             string // Assistant goal until replaced or the answer starts.
 	heading           string // Latest short provider heading, retained between tools.
 	running           []runningTool
 	files             map[string]bool // Successful file operations; true for edits or writes.
@@ -127,7 +127,6 @@ func (a *activityLog) apply(event activityEvent) {
 		if event.step.label == "" {
 			return // Hidden wrapper; its unmatched finish is ignored below.
 		}
-		a.stage = ""
 		a.append(event)
 		a.running = append(a.running, runningTool{
 			id: event.callID, label: event.toolLabel(), path: event.path, change: event.change,
@@ -161,7 +160,6 @@ func (a *activityLog) apply(event activityEvent) {
 		a.stage = event.step.label
 		return
 	case headingReceived, summaryReceived:
-		a.stage = ""
 		if telegramUnits(event.step.label) <= 80 {
 			a.heading = event.step.label
 		} else if event.kind == headingReceived {
@@ -299,9 +297,9 @@ func (a *activityLog) live(now time.Time) activityPreview {
 		a.updateTimer(&a.running[i], now)
 	}
 	ack := now.Before(a.acknowledgedUntil)
-	label := a.heading
+	label := a.stage
 	if label == "" {
-		label = a.stage
+		label = a.heading
 	}
 	if label == "" {
 		label = "Thinking"
@@ -312,7 +310,9 @@ func (a *activityLog) live(now time.Time) activityPreview {
 	case gettingFiles:
 		label = "Getting files"
 	case answering:
-		label = "Typing"
+		if a.stage == "" {
+			label = "Typing"
+		}
 	case creatingSession:
 		label = "Creating session"
 	case openingSession:
@@ -329,7 +329,7 @@ func (a *activityLog) live(now time.Time) activityPreview {
 	d := now.Sub(a.started)
 	if ack {
 		label = "✓ Instruction received"
-	} else if len(a.running) > 0 {
+	} else if a.stage == "" && len(a.running) > 0 {
 		// The longest-running call may have started on a previous page.
 		t := a.running[0]
 		label = t.label

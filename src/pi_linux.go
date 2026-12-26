@@ -103,12 +103,12 @@ const telegramReplyGuide = "You're replying through Telegram. Use ordinary Markd
 	"Only when asked to update Picogram itself, run `picogram update` in the foreground. Report the result without waiting for installation; restart waits for your reply. If sudo requires a password, ask the owner to update from a terminal.\n" +
 	"For an explicitly requested Pi self-update of a root-owned global npm install, use `(umask 022; sudo -n pi update)` so the package stays accessible to the service account. Verify `pi --version` without sudo afterward. Never change the service-wide umask.\n" +
 	"Share secrets only in the final reply body and only when explicitly requested.\n" +
-	"Telegram formatting (use the user's language):\n" +
-	"For multi-step work, write [[activity: brief goal]] on its own line before the first tool call and whenever the goal changes. Describe the broader goal in 2–5 words in the present progressive. Call the tool in the same turn. Skip this for single checks. Never narrate using codemode.\n" +
-	"Start each Bash or PowerShell call with a standalone # comment describing its purpose in 3–6 words in the present progressive. It appears as an activity label.\n" +
+	"Telegram formatting (use the user's language; keep labels and titles short, clear and natural):\n" +
+	"For multi-step work, write [[activity: brief goal]] on its own line before the first tool call and whenever the goal changes. Name the goal, not the tool. Call the tool in the same turn. Skip this for single checks. Never narrate using codemode.\n" +
+	"Start each Bash or PowerShell call with a standalone # comment describing its purpose. It appears as an activity label.\n" +
 	"On long tasks, share useful discoveries or changes of plan rather than routine narration.\n" +
 	"After any tool use (even a read-only check), or for a substantive answer without tools, start the final reply with [[answer: short title]] on its own line. " +
-	"The title appears above the reply, not in the body. Summarize the verified outcome or main finding in 2–5 words in the past tense, without secrets. Never use this marker for progress updates."
+	"The title appears above the reply, not in the body. Give the verified outcome or main finding without secrets. Never use this marker for progress updates."
 
 func (g *gateway) startPi(sessionDir, id string) (*rpc, error) {
 	// Resolve against Picogram's own working directory, not Pi's project.
@@ -136,13 +136,6 @@ func (g *gateway) startPi(sessionDir, id string) (*rpc, error) {
 		args = append(args, "--append-system-prompt", "Contents of "+memory+":", "--append-system-prompt", memory)
 	} else if !os.IsNotExist(err) {
 		return nil, err
-	}
-	soulText, err := os.ReadFile(soul)
-	hasSoul := err == nil && len(bytes.TrimSpace(bytes.TrimPrefix(soulText, []byte("\uFEFF")))) > 0
-	if hasSoul {
-		header := soul + " defines your personality. Edit it only when explicitly asked. " +
-			"Use the same voice for technical work as for casual conversation, including activity labels, updates, titles and final replies:"
-		args = append(args, "--append-system-prompt", header, "--append-system-prompt", soul)
 	}
 	readIn, in, e := os.Pipe()
 	if e != nil {
@@ -176,16 +169,13 @@ func (g *gateway) startPi(sessionDir, id string) (*rpc, error) {
 	for _, v := range env {
 		key, _, _ := strings.Cut(v, "=")
 		switch key {
-		case "CREDENTIALS_DIRECTORY", "TELEGRAM_BOT_TOKEN", "PICOGRAM_OUTPUT_DIR", "PICOGRAM_HAS_SOUL", "GOMEMLIMIT", "GOMAXPROCS", "GOGC":
+		case "CREDENTIALS_DIRECTORY", "TELEGRAM_BOT_TOKEN", "PICOGRAM_OUTPUT_DIR", "PICOGRAM_SOUL", "GOMEMLIMIT", "GOMAXPROCS", "GOGC":
 			// The credential and Go heap controls belong to the gateway, not Pi or its tools.
 		default:
 			cmd.Env = append(cmd.Env, v)
 		}
 	}
-	if hasSoul {
-		cmd.Env = append(cmd.Env, "PICOGRAM_HAS_SOUL=1")
-	}
-	cmd.Env = append(cmd.Env, "PICOGRAM_OUTPUT_DIR="+files)
+	cmd.Env = append(cmd.Env, "PICOGRAM_SOUL="+soul, "PICOGRAM_OUTPUT_DIR="+files)
 	// nil stderr goes to /dev/null (extensions can print credentials).
 	cmd.Stdin, cmd.Stdout = readIn, writeOut
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(cg.Fd())}
@@ -459,7 +449,7 @@ func (p *rpc) read() (record, error) {
 		case "extension_ui_request":
 			if wire.Method == "setStatus" && wire.StatusKey == "picogram-soul-fallback" {
 				soulFallbackWarning.Do(func() {
-					log.Print("Unrecognized Pi prompt opening; kept Pi's default identity with SOUL.md appended")
+					log.Print("Unrecognized Pi prompt opening; preserved Pi's opening after SOUL.md")
 				})
 				continue
 			}
