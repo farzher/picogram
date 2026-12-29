@@ -266,7 +266,7 @@ func (g *gateway) control(j job, seq string) result {
 	}
 	cmd, arg := command(j.Message.Text)
 	if cmd == "/usage" {
-		return result{HTML: true, Notice: g.quota.snapshot().notice()}
+		return result{HTML: true, Notice: g.quota.snapshot()}
 	}
 	if cmd == "/stop" {
 		if j.Stopped || g.stopActive(j.Message.From.ID, seq) {

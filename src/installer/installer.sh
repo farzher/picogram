@@ -231,7 +231,7 @@ fi
 
 install -d -m 0755 -- "${manager%/*}"
 install -m 0755 "$stage/setup" "$manager"
-# Loaded only by Picogram, not by the user's interactive Pi sessions.
+# Also loaded by picogram login, which needs only the OAuth providers.
 cat > "$stage/summaries.js" <<'JS'
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -239,8 +239,68 @@ import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Type } from "typebox";
 import { convertToLlm } from "@earendil-works/pi-coding-agent";
+import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
+
+function accountId(token) {
+  try {
+    const claims = JSON.parse(Buffer.from(token.split(".")[1], "base64url"));
+    return claims["https://api.openai.com/auth"]?.chatgpt_account_id;
+  } catch {}
+}
+
+function codexAccounts(pi) {
+  const codex = builtinProviders().find(p => p.id === "openai-codex");
+  const oauth = codex.auth.oauth;
+  const backups = ["chatgpt-backup-1", "chatgpt-backup-2"];
+  // Login slots, not duplicate models. Pi stores and refreshes each independently.
+  for (const id of backups) {
+    pi.registerProvider({
+      ...codex, id, name: id, auth: { oauth: { ...oauth, name: id } },
+      getModels: () => [], getAllModels: () => [],
+    });
+  }
+  if (!process.env.PICOGRAM_OUTPUT_DIR) return;
+
+  let registry;
+  pi.on("session_start", (_, ctx) => { registry = ctx.modelRegistry; });
+  const limits = new Map();
+  async function exhausted(id, token) {
+    const cached = limits.get(id);
+    if (cached?.until > Date.now()) return cached.full;
+    try {
+      const headers = { Authorization: "Bearer " + token };
+      const account = accountId(token);
+      if (account) headers["ChatGPT-Account-Id"] = account;
+      const res = await fetch("https://chatgpt.com/backend-api/wham/usage", {
+        headers, redirect: "error", signal: AbortSignal.timeout(4000),
+      });
+      if (!res.ok) return false;
+      const { rate_limit: limit } = await res.json();
+      const windows = [limit.primary_window, limit.secondary_window].filter(w => w?.reset_at * 1000 > Date.now());
+      const full = limit.limit_reached === true || windows.some(w => w.used_percent >= 100);
+      const until = Math.min(Date.now() + 15000, ...windows.map(w => w.reset_at * 1000));
+      limits.set(id, { full, until });
+      return full;
+    } catch { return false; } // An unknown quota isn't a reason to switch.
+  }
+
+  // Select credentials at request time without changing the session's model or replaying a prompt.
+  async function toAuth(credential) {
+    const primary = await oauth.toAuth(credential);
+    if (!registry || !backups.some(provider => registry.hasConfiguredAuth({ provider }))) return primary;
+    if (!await exhausted(codex.id, primary.apiKey)) return primary;
+    for (const id of backups) {
+      const token = await registry.getApiKeyForProvider(id);
+      if (token && !await exhausted(id, token)) return { apiKey: token };
+    }
+    return primary;
+  }
+  pi.registerProvider({ ...codex, auth: { oauth: { ...oauth, toAuth } } });
+}
 
 export default function (pi) {
+  codexAccounts(pi);
+  if (!process.env.PICOGRAM_OUTPUT_DIR) return;
   const path = process.env.PICOGRAM_SOUL;
   let soul;
   if (path) {
@@ -272,11 +332,7 @@ export default function (pi) {
     parameters: Type.Object({ prompt: Type.String({ minLength: 1 }) }),
     async execute(callId, { prompt }, signal, onUpdate, ctx) {
       const token = await ctx.modelRegistry.getApiKeyForProvider("openai-codex");
-      let account;
-      try {
-        const claims = JSON.parse(Buffer.from(token.split(".")[1], "base64url"));
-        account = claims["https://api.openai.com/auth"]?.chatgpt_account_id;
-      } catch {}
+      const account = accountId(token);
       if (!account) throw new Error("Sign in to ChatGPT with /login openai-codex in Pi to generate images.");
 
       const dir = await realpath(process.env.PICOGRAM_OUTPUT_DIR);

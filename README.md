@@ -30,6 +30,20 @@ With Pi signed in to ChatGPT, `/usage` shows the remaining 5-hour and weekly all
 
 🟡 marks 30% context used or 20% Codex allowance left. 🔴 marks 40% context used or 10% allowance left. Context warnings are reminders to start fresh, not hard limits.
 
+### Optional ChatGPT backups
+
+On the server, run `picogram login` as the user who installed Picogram. This opens Pi with two extra login slots. Run these commands in Pi, signing in to a different subscription each time. Skip the primary if you're already signed in and omit any backup you don't need.
+
+```text
+/login openai-codex
+/login chatgpt-backup-1
+/login chatgpt-backup-2
+```
+
+For OpenAI Codex models, Picogram uses the primary until ChatGPT reports a usage limit, then tries backup 1 before backup 2. It checks again on demand (cached for up to 15 seconds) and returns to the primary when available. An unknown quota doesn't trigger a switch. A request that hits a limit isn't replayed automatically.
+
+Use `/usage` in Telegram to see the signed-in accounts in priority order. To remove a backup, run `picogram login` and use Pi’s `/logout`. These logins are shared by all Telegram users of this installation.
+
 ### Personality and memory
 
 - `/var/lib/picogram/SOUL.md`

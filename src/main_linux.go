@@ -60,6 +60,14 @@ func main() {
 		fmt.Println("Picogram", version)
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "login" {
+		pi, err := exec.LookPath("pi")
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("In Pi: /login openai-codex, /login chatgpt-backup-1 or /login chatgpt-backup-2")
+		log.Fatal(syscall.Exec(pi, []string{"pi", "-e", filepath.Join(filepath.Dir(setup), "summaries.js")}, os.Environ()))
+	}
 	if len(os.Args) == 2 && os.Args[1] == "update" {
 		cmd := updateCommand(context.Background())
 		if e := syscall.Exec(cmd.Path, cmd.Args, cmd.Env); e != nil {

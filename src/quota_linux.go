@@ -20,19 +20,59 @@ type quotaWindow struct {
 type codexQuota struct {
 	short, weekly quotaWindow
 	problem       string
+	full          bool
 }
 
 // Only the serial control worker reads the shared Pi account's limits.
-type quotaCache struct {
-	value codexQuota
-	next  time.Time
+type quotaCache [3]accountCache
+type codexLogin struct{ Access, AccountID string }
+
+func (c *quotaCache) snapshot() string {
+	dir := os.Getenv("PI_CODING_AGENT_DIR")
+	if dir == "" {
+		dir = filepath.Join(os.Getenv("HOME"), ".pi", "agent")
+	}
+	var auth map[string]codexLogin
+	notice := "<b>Codex usage</b>"
+	if load(filepath.Join(dir, "auth.json"), &auth) != nil || auth["openai-codex"].Access == "" {
+		return notice + "\nSign in to OpenAI Codex in Pi to see usage."
+	}
+	multiple := auth["chatgpt-backup-1"].Access != "" || auth["chatgpt-backup-2"].Access != ""
+	selected := false
+	for i, id := range []string{"openai-codex", "chatgpt-backup-1", "chatgpt-backup-2"} {
+		if auth[id].Access == "" {
+			continue
+		}
+		q := c[i].snapshot(auth[id])
+		if multiple {
+			label := []string{"Primary", "Backup 1", "Backup 2"}[i]
+			if !selected && !q.full {
+				selected = true
+				label += " · preferred"
+			}
+			notice += "\n\n<b>" + label + "</b>"
+		}
+		if q.problem != "" {
+			notice += "\n" + q.problem
+		} else {
+			notice += q.short.row("5 hours") + q.weekly.row("Weekly")
+		}
+	}
+	return notice
 }
 
-func (c *quotaCache) snapshot() codexQuota {
-	if time.Now().Before(c.next) {
+type accountCache struct {
+	account string
+	value   codexQuota
+	next    time.Time
+}
+
+func (c *accountCache) snapshot(auth codexLogin) codexQuota {
+	if c.account == auth.AccountID && time.Now().Before(c.next) {
 		return c.value
 	}
-	q := readQuota()
+	q := readQuota(auth)
+	c.account = auth.AccountID
 	c.value = q
 	now := time.Now()
 	c.next = now.Add(time.Minute)
@@ -47,22 +87,12 @@ func (c *quotaCache) snapshot() codexQuota {
 	return q
 }
 
-func readQuota() codexQuota {
-	dir := os.Getenv("PI_CODING_AGENT_DIR")
-	if dir == "" {
-		dir = filepath.Join(os.Getenv("HOME"), ".pi", "agent")
-	}
-	var auth struct {
-		Codex struct{ Access, AccountID string } `json:"openai-codex"`
-	}
-	if load(filepath.Join(dir, "auth.json"), &auth) != nil || auth.Codex.Access == "" {
-		return codexQuota{problem: "Sign in to OpenAI Codex in Pi to see usage."}
-	}
+func readQuota(auth codexLogin) codexQuota {
 	// Pi owns token refresh. Never forward credentials to a redirect target.
 	req, _ := http.NewRequest(http.MethodGet, "https://chatgpt.com/backend-api/wham/usage", nil)
-	req.Header.Set("Authorization", "Bearer "+auth.Codex.Access)
-	if auth.Codex.AccountID != "" {
-		req.Header.Set("ChatGPT-Account-Id", auth.Codex.AccountID)
+	req.Header.Set("Authorization", "Bearer "+auth.Access)
+	if auth.AccountID != "" {
+		req.Header.Set("ChatGPT-Account-Id", auth.AccountID)
 	}
 	client := http.Client{Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	unavailable := codexQuota{problem: "Couldn’t check limits. Try /usage again shortly."}
@@ -76,6 +106,7 @@ func readQuota() codexQuota {
 	}
 	var data struct {
 		Limits struct {
+			Full      bool        `json:"limit_reached"`
 			Primary   quotaWindow `json:"primary_window"`
 			Secondary quotaWindow `json:"secondary_window"`
 		} `json:"rate_limit"`
@@ -83,11 +114,12 @@ func readQuota() codexQuota {
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 128<<10)).Decode(&data) != nil {
 		return unavailable
 	}
-	var q codexQuota
+	q := codexQuota{full: data.Limits.Full}
 	for _, w := range []quotaWindow{data.Limits.Primary, data.Limits.Secondary} {
 		if w.Used == nil || *w.Used < 0 || *w.Used > 100 || w.Reset <= time.Now().Unix() {
 			continue
 		}
+		q.full = q.full || *w.Used == 100
 		switch w.Seconds {
 		case 5 * 3600:
 			q.short = w
@@ -99,14 +131,6 @@ func readQuota() codexQuota {
 		return codexQuota{problem: "Codex didn’t report a 5-hour or weekly limit for this account."}
 	}
 	return q
-}
-
-func (q codexQuota) notice() string {
-	const title = "<b>Codex usage</b>"
-	if q.problem != "" {
-		return title + "\n" + q.problem
-	}
-	return title + q.short.row("5 hours") + q.weekly.row("Weekly")
 }
 
 func (w quotaWindow) row(name string) string {
