@@ -55,14 +55,38 @@ func updateCommand(ctx context.Context) *exec.Cmd {
 	return cmd
 }
 
+const cliHelp = `Usage: picogram [command]
+
+Interactive:
+  picogram                          Open settings and logs
+  picogram login [priority name]    Open Pi to manage logins or add a backup
+
+Non-interactive:
+  picogram swap <a> <b>             Exchange account priorities for future jobs
+  picogram update                   Queue an update (restart waits for replies)
+  picogram -v, --version            Show installed version
+  picogram -h, --help               Show this help
+
+Priority 0 is primary. See /usage in Telegram for current priorities.`
+
+func usageError(message string) {
+	fmt.Fprintln(os.Stderr, message)
+	fmt.Fprintln(os.Stderr, cliHelp)
+	os.Exit(2)
+}
+
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "--version" {
+	if len(os.Args) == 2 && (os.Args[1] == "-h" || os.Args[1] == "--help" || os.Args[1] == "help") {
+		fmt.Println(cliHelp)
+		return
+	}
+	if len(os.Args) == 2 && (os.Args[1] == "-v" || os.Args[1] == "--version") {
 		fmt.Println("Picogram", version)
 		return
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "swap" {
 		if len(os.Args) != 4 {
-			log.Fatal("usage: picogram swap <priority> <priority> (0 is primary)")
+			usageError("Expected two priorities, e.g. picogram swap 0 1.")
 		}
 		if err := swapAccounts(os.Args[2], os.Args[3]); err != nil {
 			log.Fatal(err)
@@ -74,7 +98,7 @@ func main() {
 		if len(os.Args) != 2 {
 			id := "chatgpt-" + strings.Join(os.Args[2:], "-")
 			if len(os.Args) != 4 || strings.Contains(os.Args[2], "-") || !backupID.MatchString(id) {
-				log.Fatal("usage: picogram login <priority> <name> (example: picogram login 1 farzher)")
+				usageError("Expected a positive priority and name, e.g. picogram login 1 farzher.")
 			}
 			for _, existing := range backups {
 				if strings.HasPrefix(existing, "chatgpt-"+os.Args[2]+"-") {
@@ -119,8 +143,12 @@ func run() error {
 	flag.StringVar(&allowedFile, "allow-file", "", "file containing comma-separated Telegram user IDs")
 	flag.StringVar(&tokenFile, "token-file", filepath.Join(os.Getenv("CREDENTIALS_DIRECTORY"), "telegram-token"), "file containing the bot token")
 	flag.DurationVar(&g.timeout, "task-timeout", 30*time.Minute, "maximum time for a Pi task")
+	flag.Usage = func() { fmt.Fprintln(os.Stderr, cliHelp) }
 	flag.Parse()
-	if flag.NArg() != 0 || g.timeout <= 0 {
+	if flag.NArg() != 0 {
+		usageError("Unknown command or invalid arguments.")
+	}
+	if g.timeout <= 0 {
 		return errors.New("invalid arguments")
 	}
 	if allowedFile != "" {

@@ -101,7 +101,7 @@ type rpc struct {
 
 const telegramReplyGuide = "You're replying through Telegram. Use ordinary Markdown, not HTML or Telegram tags. Keep replies mobile-friendly. " +
 	"Users may send messages while you work. Track outstanding requests, corrections and cancellations.\n" +
-	"Only when asked to update Picogram itself, run `picogram update` in the foreground. Report the result without waiting for installation; restart waits for your reply. If sudo requires a password, ask the owner to update from a terminal.\n" +
+	"For Picogram management, run `picogram -h`.\n" +
 	"For an explicitly requested Pi self-update of a root-owned global npm install, use `(umask 022; sudo -n pi update)` so the package stays accessible to the service account. Verify `pi --version` without sudo afterward. Never change the service-wide umask.\n" +
 	"Share secrets only in the final reply body and only when explicitly requested.\n" +
 	"Telegram formatting (use the user's language; keep labels and titles short, clear and natural):\n" +

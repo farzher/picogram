@@ -225,7 +225,7 @@ if [[ $1 == --manage ]]; then
     token_status=missing
     [[ ! -s $config/telegram-token ]] || token_status=configured
     printf '\nPicogram @VERSION@ · %s (%s)\nTelegram IDs: %s\nBot token: %s\n\n' "$account" "$state" "$ids" "$token_status" >&3
-    printf '1) Edit Telegram settings\n2) Show recent logs\n3) Display settings\n4) Enable Codemode and web search in Pi\nEnter) Exit\n> ' >&3
+    printf '1) Edit Telegram settings\n2) Show recent logs\n3) Display settings\n4) Enable Codemode and web search in Pi\nEnter) Exit\n\nRun picogram -h for non-interactive commands.\n> ' >&3
     IFS= read -r choice <&3 || exit 0
     case "$choice" in
       1) telegram_settings; restart ;;

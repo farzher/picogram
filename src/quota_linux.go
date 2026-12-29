@@ -125,7 +125,7 @@ func swapAccounts(a, b string) error {
 	i, okA := positions[a]
 	j, okB := positions[b]
 	if !okA || !okB || i == j {
-		return fmt.Errorf("choose two different signed-in priorities from /usage (0 is primary)")
+		usageError("Choose two different signed-in priorities from /usage.")
 	}
 	slots[i].provider, slots[j].provider = slots[j].provider, slots[i].provider
 	order := make(map[string]string)
