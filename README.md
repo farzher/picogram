@@ -20,6 +20,10 @@ Create your bot and get your token from [@BotFather](https://t.me/BotFather).
 
 Expand a reply’s activity header and tap **Resume session** to switch back to that conversation at its latest state. This does not rerun the prompt or rewind the session.
 
+### Codemode and web search
+
+Run `picogram` on the server, choose **4) Enable Codemode and web search in Pi**, and confirm. This enables Pi’s built-in Codemode and installs the third-party `npm:pi-web-access` extension for all Pi sessions under the service user. Picogram waits for active replies and restarts. Reload other open Pi sessions with `/reload`.
+
 ### Image generation
 
 Ask Picogram to draw an image. It uses Pi’s existing ChatGPT login and saves the PNG for Telegram delivery. No separate API key is needed. This uses the Codex images endpoint, so availability and limits depend on your ChatGPT account.
@@ -43,6 +47,15 @@ Pi opens with `/login chatgpt-1-farzher` filled in. Check the name, press Enter 
 For OpenAI Codex models, Picogram checks the primary first and only tries backups when ChatGPT reports a usage limit. It checks on demand (cached for up to 15 seconds) and returns to the primary when available. An unknown quota doesn't trigger a switch. A request that hits a limit isn't replayed automatically.
 
 Use `/usage` in Telegram to see account names in priority order. Run `picogram login` without arguments and use Pi’s `/logout` to remove a backup. All Telegram users of this installation share these logins.
+
+Swap two current priorities without signing in again. **0 means Picogram’s primary.**
+
+```sh
+picogram swap 1 2   # Exchange backups 1 and 2
+picogram swap 0 1   # Promote the current first backup; move the primary to slot 1
+```
+
+The command prints the new order. Run the same swap again to undo it. Changes apply to the next job, not a running task. Picogram saves only the order in `~/.pi/agent/picogram-order.json`. Pi’s default login, credentials and original provider names stay unchanged. Use the current priorities shown by `/usage` for swaps and the original provider names for `/logout`.
 
 ### Personality and memory
 

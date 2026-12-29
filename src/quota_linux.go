@@ -29,14 +29,17 @@ var backupID = regexp.MustCompile(`^chatgpt-([1-9][0-9]*)-([a-zA-Z0-9][a-zA-Z0-9
 
 type codexLogin struct{ Access, AccountID string }
 
-// Pi's saved provider IDs are the only account configuration.
-func codexAccounts() (map[string]codexLogin, []string) {
+func agentDir() string {
 	dir := os.Getenv("PI_CODING_AGENT_DIR")
 	if dir == "" {
 		dir = filepath.Join(os.Getenv("HOME"), ".pi", "agent")
 	}
+	return dir
+}
+
+func codexAccounts() (map[string]codexLogin, []string) {
 	var auth map[string]codexLogin
-	if load(filepath.Join(dir, "auth.json"), &auth) != nil {
+	if load(filepath.Join(agentDir(), "auth.json"), &auth) != nil {
 		return nil, nil
 	}
 	var backups []string
@@ -56,11 +59,95 @@ func codexAccounts() (map[string]codexLogin, []string) {
 	return auth, backups
 }
 
+// Keep Pi's provider IDs stable. Each priority slot points to the login used there.
+type codexSlot struct{ priority, original, provider string }
+
+func (s codexSlot) label() string {
+	label := "Backup " + s.priority
+	if s.priority == "0" {
+		label = "Primary"
+	}
+	name := s.provider
+	if parts := backupID.FindStringSubmatch(name); parts != nil {
+		name = parts[2]
+	}
+	return label + " · " + name
+}
+
+func orderPath() string { return filepath.Join(agentDir(), "picogram-order.json") }
+
+func codexOrder() (map[string]codexLogin, []codexSlot) {
+	auth, backups := codexAccounts()
+	if auth["openai-codex"].Access == "" {
+		return nil, nil
+	}
+	var order map[string]string
+	if len(backups) > 0 && load(orderPath(), &order) != nil {
+		order = nil
+	}
+	var slots []codexSlot
+	for _, id := range append([]string{"openai-codex"}, backups...) {
+		priority := "0"
+		if id != "openai-codex" {
+			priority = backupID.FindStringSubmatch(id)[1]
+		}
+		// Follow the permutation past any login removed since the last swap.
+		provider := id
+		for next, n := order[id], 0; next != "" && n < len(order); next, n = order[next], n+1 {
+			if next == "openai-codex" || (backupID.MatchString(next) && auth[next].Access != "") {
+				provider = next
+				break
+			}
+		}
+		slots = append(slots, codexSlot{priority, id, provider})
+	}
+	return auth, slots
+}
+
+func codexProviders() string {
+	_, slots := codexOrder()
+	ids := make([]string, len(slots))
+	for i, slot := range slots {
+		ids[i] = slot.provider
+	}
+	return strings.Join(ids, ",")
+}
+
+func swapAccounts(a, b string) error {
+	_, slots := codexOrder()
+	positions := make(map[string]int)
+	for i, slot := range slots {
+		if _, exists := positions[slot.priority]; exists {
+			return fmt.Errorf("duplicate priority %s; check Pi logins", slot.priority)
+		}
+		positions[slot.priority] = i
+	}
+	i, okA := positions[a]
+	j, okB := positions[b]
+	if !okA || !okB || i == j {
+		return fmt.Errorf("choose two different signed-in priorities from /usage (0 is primary)")
+	}
+	slots[i].provider, slots[j].provider = slots[j].provider, slots[i].provider
+	order := make(map[string]string)
+	for _, slot := range slots {
+		if slot.provider != slot.original {
+			order[slot.original] = slot.provider
+		}
+	}
+	if err := save(orderPath(), order); err != nil {
+		return err
+	}
+	for _, slot := range slots {
+		fmt.Println(slot.label())
+	}
+	return nil
+}
+
 // Only the serial control worker reads the shared Pi accounts' limits.
 type quotaCache map[string]*accountCache
 
 func (c *quotaCache) snapshot() string {
-	auth, backups := codexAccounts()
+	auth, slots := codexOrder()
 	notice := "<b>Codex usage</b>"
 	if auth["openai-codex"].Access == "" {
 		return notice + "\nSign in to OpenAI Codex in Pi to see usage."
@@ -69,16 +156,14 @@ func (c *quotaCache) snapshot() string {
 		*c = make(quotaCache)
 	}
 	selected := false
-	for _, id := range append([]string{"openai-codex"}, backups...) {
+	for _, slot := range slots {
+		id := slot.provider
 		if (*c)[id] == nil {
 			(*c)[id] = &accountCache{}
 		}
 		q := (*c)[id].snapshot(auth[id])
-		if len(backups) > 0 {
-			label := "Primary"
-			if parts := backupID.FindStringSubmatch(id); parts != nil {
-				label = "Backup " + parts[1] + " · " + parts[2]
-			}
+		if len(slots) > 1 {
+			label := slot.label()
 			if !selected && !q.full {
 				selected = true
 				label += " · preferred"

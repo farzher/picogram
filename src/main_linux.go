@@ -60,6 +60,15 @@ func main() {
 		fmt.Println("Picogram", version)
 		return
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "swap" {
+		if len(os.Args) != 4 {
+			log.Fatal("usage: picogram swap <priority> <priority> (0 is primary)")
+		}
+		if err := swapAccounts(os.Args[2], os.Args[3]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "login" {
 		_, backups := codexAccounts()
 		if len(os.Args) != 2 {
@@ -75,7 +84,7 @@ func main() {
 			backups = append(backups, id)
 			os.Setenv("PICOGRAM_LOGIN", id)
 		}
-		os.Setenv("PICOGRAM_BACKUPS", strings.Join(backups, ","))
+		os.Setenv("PICOGRAM_ACCOUNTS", strings.Join(backups, ","))
 		pi, err := exec.LookPath("pi")
 		if err != nil {
 			log.Fatal(err)

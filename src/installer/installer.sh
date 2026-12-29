@@ -162,6 +162,61 @@ restart() {
     fail 'Picogram restart failed. Run sudo journalctl -u picogram -n 30.'
 }
 
+# Keep the normal worker between jobs through the restart.
+wait_for_idle() {
+  local queue=/var/lib/picogram/state/queue
+  [[ -d $queue ]] || return 0
+  command -v flock >/dev/null || fail 'Install flock (util-linux) before updating.'
+  exec 9<"$queue"
+  if ! flock -n 9; then
+    printf 'Waiting for the current job and reply to finish. Ctrl+C cancels the update.\n'
+    flock 9
+  fi
+}
+
+enable_pi_tools() (
+  printf 'Enable Codemode and install npm:pi-web-access for all Pi sessions as %s?\nThis third-party extension runs as %s. Picogram will restart when idle. [y/N] ' "$account" "$account" >&3
+  IFS= read -r answer <&3
+  [[ $answer == [yY] ]] || return 0
+  wait_for_idle
+  node='@UPDATE_NODE@'
+  runuser -u "$account" -- env -u PI_CODING_AGENT_DIR PATH="${node%/*}:/usr/local/bin:/usr/bin:/bin" \
+    "$node" --input-type=module - '@UPDATE_PI@' 9<&- <<'TOOLS'
+import fs from "node:fs";
+import { execFileSync } from "node:child_process";
+
+process.chdir(process.env.HOME);
+const path = ".pi/agent/settings.json";
+const read = () => JSON.parse(fs.readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
+const web = settings => settings.packages?.find(p => /^npm:pi-web-access(@|$)/.test(p.source ?? p));
+const existing = fs.existsSync(path) && web(read());
+const source = existing?.source ?? (existing || "npm:pi-web-access");
+execFileSync(process.argv[2], ["install", source], { stdio: "inherit" });
+
+// Re-read after Pi saves the package, using the same lock directory as Pi.
+fs.mkdirSync(path + ".lock");
+try {
+  const settings = read();
+  const pkg = web(settings);
+  if (!pkg) throw new Error("Pi did not save pi-web-access");
+  if (typeof pkg === "object") delete pkg.extensions;
+  if (settings.extensions) settings.extensions = settings.extensions.filter(e => e !== "-builtin:codemode");
+  const tools = settings.defaultTools;
+  const relative = !tools || (tools.length && tools.every(t => /^[+-]/.test(t)));
+  settings.defaultTools = (tools ?? []).filter(t => !/^[+-]?codemode$/.test(t));
+  settings.defaultTools.push(relative ? "+codemode" : "codemode");
+  const target = fs.realpathSync(path);
+  const tmp = target + "." + process.pid;
+  fs.writeFileSync(tmp, JSON.stringify(settings, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+  fs.renameSync(tmp, target);
+} finally {
+  fs.rmdirSync(path + ".lock");
+}
+TOOLS
+  restart
+  printf 'Enabled Codemode and web search. Picogram restarted.\n' >&3
+)
+
 if [[ $1 == --manage ]]; then
   terminal
   while :; do
@@ -170,14 +225,15 @@ if [[ $1 == --manage ]]; then
     token_status=missing
     [[ ! -s $config/telegram-token ]] || token_status=configured
     printf '\nPicogram @VERSION@ · %s (%s)\nTelegram IDs: %s\nBot token: %s\n\n' "$account" "$state" "$ids" "$token_status" >&3
-    printf '1) Edit Telegram settings\n2) Show recent logs\n3) Display settings\nEnter) Exit\n> ' >&3
+    printf '1) Edit Telegram settings\n2) Show recent logs\n3) Display settings\n4) Enable Codemode and web search in Pi\nEnter) Exit\n> ' >&3
     IFS= read -r choice <&3 || exit 0
     case "$choice" in
       1) telegram_settings; restart ;;
       2) journalctl -u "$service" -n 30 --no-pager >&3 ;;
       3) display_settings ;;
+      4) enable_pi_tools ;;
       '') exit 0 ;;
-      *) printf 'Choose 1, 2, or 3.\n' >&3 ;;
+      *) printf 'Choose 1, 2, 3, or 4.\n' >&3 ;;
     esac
   done
 fi
@@ -213,16 +269,7 @@ fi
 # Preserve absolute paths, including Pi/Node installed outside the service PATH.
 head -n "$((payload - 2))" -- "$0" | sed -e "s#@UPDATE_PI@#$pi#g" -e "s#@UPDATE_NODE@#$node#g" > "$stage/setup"
 
-# Keep the normal worker between jobs until the installer exits.
-queue=/var/lib/picogram/state/queue
-if [[ -d $queue ]]; then
-  command -v flock >/dev/null || fail 'Install flock (util-linux) before updating.'
-  exec 9<"$queue"
-  if ! flock -n 9; then
-    printf 'Waiting for the current job and reply to finish. Ctrl+C cancels the update.\n'
-    flock 9
-  fi
-fi
+wait_for_idle
 
 cwd=/var/lib/picogram/cwd
 if [[ ! -d $cwd ]]; then
@@ -251,7 +298,8 @@ function accountId(token) {
 function codexAccounts(pi) {
   const codex = builtinProviders().find(p => p.id === "openai-codex");
   const oauth = codex.auth.oauth;
-  const backups = (process.env.PICOGRAM_BACKUPS || "").split(",").filter(Boolean);
+  const accounts = (process.env.PICOGRAM_ACCOUNTS || "").split(",").filter(Boolean);
+  const backups = accounts.filter(id => id !== codex.id);
   if (!backups.length) return;
   if (process.env.PICOGRAM_LOGIN) {
     pi.on("session_start", (_, ctx) => ctx.ui.setEditorText("/login " + process.env.PICOGRAM_LOGIN));
@@ -292,9 +340,8 @@ function codexAccounts(pi) {
   async function toAuth(credential) {
     const primary = await oauth.toAuth(credential);
     if (!registry || !backups.some(provider => registry.hasConfiguredAuth({ provider }))) return primary;
-    if (!await exhausted(codex.id, primary.apiKey)) return primary;
-    for (const id of backups) {
-      const token = await registry.getApiKeyForProvider(id);
+    for (const id of accounts) {
+      const token = id === codex.id ? primary.apiKey : await registry.getApiKeyForProvider(id);
       if (token && !await exhausted(id, token)) return { apiKey: token };
     }
     return primary;

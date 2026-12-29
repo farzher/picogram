@@ -87,6 +87,7 @@ func (g *gateway) emptyCage() error {
 
 type rpc struct {
 	dir, id      string
+	accounts     string
 	pid          int
 	in, out      *os.File
 	reader       *bufio.Reader
@@ -169,14 +170,14 @@ func (g *gateway) startPi(sessionDir, id string) (*rpc, error) {
 	for _, v := range env {
 		key, _, _ := strings.Cut(v, "=")
 		switch key {
-		case "CREDENTIALS_DIRECTORY", "TELEGRAM_BOT_TOKEN", "PICOGRAM_OUTPUT_DIR", "PICOGRAM_SOUL", "PICOGRAM_BACKUPS", "PICOGRAM_LOGIN", "GOMEMLIMIT", "GOMAXPROCS", "GOGC":
+		case "CREDENTIALS_DIRECTORY", "TELEGRAM_BOT_TOKEN", "PICOGRAM_OUTPUT_DIR", "PICOGRAM_SOUL", "PICOGRAM_ACCOUNTS", "PICOGRAM_LOGIN", "GOMEMLIMIT", "GOMAXPROCS", "GOGC":
 			// The credential and Go heap controls belong to the gateway, not Pi or its tools.
 		default:
 			cmd.Env = append(cmd.Env, v)
 		}
 	}
-	_, backups := codexAccounts()
-	cmd.Env = append(cmd.Env, "PICOGRAM_SOUL="+soul, "PICOGRAM_OUTPUT_DIR="+files, "PICOGRAM_BACKUPS="+strings.Join(backups, ","))
+	accounts := codexProviders()
+	cmd.Env = append(cmd.Env, "PICOGRAM_SOUL="+soul, "PICOGRAM_OUTPUT_DIR="+files, "PICOGRAM_ACCOUNTS="+accounts)
 	// nil stderr goes to /dev/null (extensions can print credentials).
 	cmd.Stdin, cmd.Stdout = readIn, writeOut
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(cg.Fd())}
@@ -192,7 +193,7 @@ func (g *gateway) startPi(sessionDir, id string) (*rpc, error) {
 		}
 		return nil, e
 	}
-	p := &rpc{dir: sessionDir, id: id, pid: cmd.Process.Pid, in: in, out: out,
+	p := &rpc{dir: sessionDir, id: id, accounts: accounts, pid: cmd.Process.Pid, in: in, out: out,
 		reader: bufio.NewReaderSize(out, 16<<10), exited: make(chan error, 1)}
 	go func() {
 		e := cmd.Wait()
@@ -287,7 +288,7 @@ func (g *gateway) takePi(dir, id string) (*rpc, error) {
 	}
 	p := <-g.idle
 	g.idle = nil
-	if p == nil || (p.dir == dir && p.id == id && g.alone(p)) {
+	if p == nil || (p.dir == dir && p.id == id && p.accounts == codexProviders() && g.alone(p)) {
 		return p, nil
 	}
 	_, fatal := g.finishPi(p)
