@@ -60,12 +60,26 @@ func main() {
 		fmt.Println("Picogram", version)
 		return
 	}
-	if len(os.Args) == 2 && os.Args[1] == "login" {
+	if len(os.Args) >= 2 && os.Args[1] == "login" {
+		_, backups := codexAccounts()
+		if len(os.Args) != 2 {
+			id := "chatgpt-" + strings.Join(os.Args[2:], "-")
+			if len(os.Args) != 4 || strings.Contains(os.Args[2], "-") || !backupID.MatchString(id) {
+				log.Fatal("usage: picogram login <priority> <name> (example: picogram login 1 farzher)")
+			}
+			for _, existing := range backups {
+				if strings.HasPrefix(existing, "chatgpt-"+os.Args[2]+"-") {
+					log.Fatalf("Priority already used by %s. Run picogram login and /logout first.", existing)
+				}
+			}
+			backups = append(backups, id)
+			os.Setenv("PICOGRAM_LOGIN", id)
+		}
+		os.Setenv("PICOGRAM_BACKUPS", strings.Join(backups, ","))
 		pi, err := exec.LookPath("pi")
 		if err != nil {
 			log.Fatal(err)
 		}
-		fmt.Println("In Pi: /login openai-codex, /login chatgpt-backup-1 or /login chatgpt-backup-2")
 		log.Fatal(syscall.Exec(pi, []string{"pi", "-e", filepath.Join(filepath.Dir(setup), "summaries.js")}, os.Environ()))
 	}
 	if len(os.Args) == 2 && os.Args[1] == "update" {

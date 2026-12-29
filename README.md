@@ -32,17 +32,17 @@ With Pi signed in to ChatGPT, `/usage` shows the remaining 5-hour and weekly all
 
 ### Optional ChatGPT backups
 
-On the server, run `picogram login` as the user who installed Picogram. This opens Pi with two extra login slots. Run these commands in Pi, signing in to a different subscription each time. Skip the primary if you're already signed in and omit any backup you don't need.
+Keep your normal Pi login (`/login openai-codex`) as primary. To add a backup, run this on the server as the user who installed Picogram:
 
-```text
-/login openai-codex
-/login chatgpt-backup-1
-/login chatgpt-backup-2
+```sh
+picogram login 1 farzher
 ```
 
-For OpenAI Codex models, Picogram uses the primary until ChatGPT reports a usage limit, then tries backup 1 before backup 2. It checks again on demand (cached for up to 15 seconds) and returns to the primary when available. An unknown quota doesn't trigger a switch. A request that hits a limit isn't replayed automatically.
+Pi opens with `/login chatgpt-1-farzher` filled in. Check the name, press Enter and sign into the backup subscription. Exit Pi and repeat with e.g. `picogram login 2 work`. Use a unique positive priority (lowest first) and a short name with letters, digits, hyphens or underscores.
 
-Use `/usage` in Telegram to see the signed-in accounts in priority order. To remove a backup, run `picogram login` and use Pi’s `/logout`. These logins are shared by all Telegram users of this installation.
+For OpenAI Codex models, Picogram checks the primary first and only tries backups when ChatGPT reports a usage limit. It checks on demand (cached for up to 15 seconds) and returns to the primary when available. An unknown quota doesn't trigger a switch. A request that hits a limit isn't replayed automatically.
+
+Use `/usage` in Telegram to see account names in priority order. Run `picogram login` without arguments and use Pi’s `/logout` to remove a backup. All Telegram users of this installation share these logins.
 
 ### Personality and memory
 

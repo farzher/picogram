@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -23,29 +25,60 @@ type codexQuota struct {
 	full          bool
 }
 
-// Only the serial control worker reads the shared Pi account's limits.
-type quotaCache [3]accountCache
+var backupID = regexp.MustCompile(`^chatgpt-([1-9][0-9]*)-([a-zA-Z0-9][a-zA-Z0-9_-]{0,31})$`)
+
 type codexLogin struct{ Access, AccountID string }
 
-func (c *quotaCache) snapshot() string {
+// Pi's saved provider IDs are the only account configuration.
+func codexAccounts() (map[string]codexLogin, []string) {
 	dir := os.Getenv("PI_CODING_AGENT_DIR")
 	if dir == "" {
 		dir = filepath.Join(os.Getenv("HOME"), ".pi", "agent")
 	}
 	var auth map[string]codexLogin
+	if load(filepath.Join(dir, "auth.json"), &auth) != nil {
+		return nil, nil
+	}
+	var backups []string
+	for id, login := range auth {
+		if login.Access != "" && backupID.MatchString(id) {
+			backups = append(backups, id)
+		}
+	}
+	slices.SortFunc(backups, func(a, b string) int {
+		x, _, _ := strings.Cut(strings.TrimPrefix(a, "chatgpt-"), "-")
+		y, _, _ := strings.Cut(strings.TrimPrefix(b, "chatgpt-"), "-")
+		if len(x) != len(y) {
+			return len(x) - len(y)
+		}
+		return strings.Compare(a, b)
+	})
+	return auth, backups
+}
+
+// Only the serial control worker reads the shared Pi accounts' limits.
+type quotaCache map[string]*accountCache
+
+func (c *quotaCache) snapshot() string {
+	auth, backups := codexAccounts()
 	notice := "<b>Codex usage</b>"
-	if load(filepath.Join(dir, "auth.json"), &auth) != nil || auth["openai-codex"].Access == "" {
+	if auth["openai-codex"].Access == "" {
 		return notice + "\nSign in to OpenAI Codex in Pi to see usage."
 	}
-	multiple := auth["chatgpt-backup-1"].Access != "" || auth["chatgpt-backup-2"].Access != ""
+	if *c == nil {
+		*c = make(quotaCache)
+	}
 	selected := false
-	for i, id := range []string{"openai-codex", "chatgpt-backup-1", "chatgpt-backup-2"} {
-		if auth[id].Access == "" {
-			continue
+	for _, id := range append([]string{"openai-codex"}, backups...) {
+		if (*c)[id] == nil {
+			(*c)[id] = &accountCache{}
 		}
-		q := c[i].snapshot(auth[id])
-		if multiple {
-			label := []string{"Primary", "Backup 1", "Backup 2"}[i]
+		q := (*c)[id].snapshot(auth[id])
+		if len(backups) > 0 {
+			label := "Primary"
+			if parts := backupID.FindStringSubmatch(id); parts != nil {
+				label = "Backup " + parts[1] + " · " + parts[2]
+			}
 			if !selected && !q.full {
 				selected = true
 				label += " · preferred"

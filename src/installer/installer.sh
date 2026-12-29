@@ -251,7 +251,11 @@ function accountId(token) {
 function codexAccounts(pi) {
   const codex = builtinProviders().find(p => p.id === "openai-codex");
   const oauth = codex.auth.oauth;
-  const backups = ["chatgpt-backup-1", "chatgpt-backup-2"];
+  const backups = (process.env.PICOGRAM_BACKUPS || "").split(",").filter(Boolean);
+  if (!backups.length) return;
+  if (process.env.PICOGRAM_LOGIN) {
+    pi.on("session_start", (_, ctx) => ctx.ui.setEditorText("/login " + process.env.PICOGRAM_LOGIN));
+  }
   // Login slots, not duplicate models. Pi stores and refreshes each independently.
   for (const id of backups) {
     pi.registerProvider({

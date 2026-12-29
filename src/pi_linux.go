@@ -169,13 +169,14 @@ func (g *gateway) startPi(sessionDir, id string) (*rpc, error) {
 	for _, v := range env {
 		key, _, _ := strings.Cut(v, "=")
 		switch key {
-		case "CREDENTIALS_DIRECTORY", "TELEGRAM_BOT_TOKEN", "PICOGRAM_OUTPUT_DIR", "PICOGRAM_SOUL", "GOMEMLIMIT", "GOMAXPROCS", "GOGC":
+		case "CREDENTIALS_DIRECTORY", "TELEGRAM_BOT_TOKEN", "PICOGRAM_OUTPUT_DIR", "PICOGRAM_SOUL", "PICOGRAM_BACKUPS", "PICOGRAM_LOGIN", "GOMEMLIMIT", "GOMAXPROCS", "GOGC":
 			// The credential and Go heap controls belong to the gateway, not Pi or its tools.
 		default:
 			cmd.Env = append(cmd.Env, v)
 		}
 	}
-	cmd.Env = append(cmd.Env, "PICOGRAM_SOUL="+soul, "PICOGRAM_OUTPUT_DIR="+files)
+	_, backups := codexAccounts()
+	cmd.Env = append(cmd.Env, "PICOGRAM_SOUL="+soul, "PICOGRAM_OUTPUT_DIR="+files, "PICOGRAM_BACKUPS="+strings.Join(backups, ","))
 	// nil stderr goes to /dev/null (extensions can print credentials).
 	cmd.Stdin, cmd.Stdout = readIn, writeOut
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(cg.Fd())}
