@@ -103,8 +103,8 @@ func toolProgressStep(name string, args toolArgs) activityStep {
 	switch strings.ToLower(name) {
 	case "picogram_image":
 		return activityStep{label: "Generating image"}
-	case "codemode", "functions.codemode":
-		// Pi reports the nested tool calls separately. Hide only the wrapper.
+	case "codemode", "functions.codemode", "web_enable":
+		// Hide wrappers and setup; Pi reports the actual work separately.
 		return activityStep{}
 	case "read":
 		label = "Reading"
@@ -147,7 +147,11 @@ func toolProgressStep(name string, args toolArgs) activityStep {
 			label += " for “" + query + "”"
 		}
 		return activityStep{label: label}
-	case "web_fetch", "fetch_url", "webfetch", "open_url", "browse", "browser":
+	case "source_check":
+		return activityStep{label: "Checking sources"}
+	case "get_search_content":
+		return activityStep{label: "Reviewing search results"}
+	case "fetch_content", "web_fetch", "fetch_url", "webfetch", "open_url", "browse", "browser":
 		if host := webHost(args.site); host != "" {
 			return activityStep{label: "Opening " + host}
 		}
