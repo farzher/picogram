@@ -493,7 +493,11 @@ func (g *gateway) deliver(ctx context.Context, dir string, j job, r result, reco
 			draftID = (seq-1)%maxDraftID + 1
 		}
 		var cancel context.CancelFunc
-		task, cancel = context.WithTimeout(ctx, g.timeout)
+		if g.timeout > 0 {
+			task, cancel = context.WithTimeout(ctx, g.timeout)
+		} else {
+			task, cancel = context.WithCancel(ctx)
+		}
 		g.mu.Lock()
 		g.activeSeq, g.activeDraft, g.stop = filepath.Base(dir), draftID, cancel
 		g.activePrompt = prompt

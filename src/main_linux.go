@@ -142,13 +142,13 @@ func run() error {
 	flag.StringVar(&allowed, "allow", "", "comma-separated Telegram user IDs")
 	flag.StringVar(&allowedFile, "allow-file", "", "file containing comma-separated Telegram user IDs")
 	flag.StringVar(&tokenFile, "token-file", filepath.Join(os.Getenv("CREDENTIALS_DIRECTORY"), "telegram-token"), "file containing the bot token")
-	flag.DurationVar(&g.timeout, "task-timeout", 30*time.Minute, "maximum time for a Pi task")
+	flag.DurationVar(&g.timeout, "task-timeout", 0, "maximum time for a Pi task (0 disables the limit)")
 	flag.Usage = func() { fmt.Fprintln(os.Stderr, cliHelp) }
 	flag.Parse()
 	if flag.NArg() != 0 {
 		usageError("Unknown command or invalid arguments.")
 	}
-	if g.timeout <= 0 {
+	if g.timeout < 0 {
 		return errors.New("invalid arguments")
 	}
 	if allowedFile != "" {
